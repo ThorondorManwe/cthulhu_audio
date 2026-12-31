@@ -1,0 +1,735 @@
+/* ==========================================================================
+   Cthulhu Audio Player — Persistent Sticky Bandcamp Bar & Gutenberg Block
+   Adapts automatically to Cthulhu theme presets (--cth-*) with clean fallbacks.
+   ========================================================================== */
+
+:root {
+	--cth-audio-bar-height: 64px;
+	--cth-audio-bg: var(--cth-surface, #151a23);
+	--cth-audio-bg-elevated: var(--cth-surface-card, #1b2230);
+	--cth-audio-border: var(--cth-border, #2a3242);
+	--cth-audio-text: var(--cth-text, #ece7dc);
+	--cth-audio-muted: var(--cth-muted, #a3abb8);
+	--cth-audio-accent: var(--cth-primary, #2dd4bf);
+	--cth-audio-accent-hover: var(--cth-primary-hover, #5eead4);
+	--cth-audio-accent-text: var(--cth-primary-text, #0c0f14);
+	--cth-audio-focus: var(--cth-focus-dark, #e5c17b);
+}
+
+/* Reserve bottom/top space so the sticky bar never covers footer links or controls. */
+body.cthulhu-audio-has-bar.cthulhu-audio-pos-bottom:not(.cthulhu-audio-is-minimized) {
+	padding-bottom: var(--cth-audio-bar-height);
+}
+
+body.cthulhu-audio-has-bar.cthulhu-audio-pos-top:not(.cthulhu-audio-is-minimized) {
+	padding-top: var(--cth-audio-bar-height);
+}
+
+/* Lift existing fixed corner buttons cleanly above the expanded bottom bar. */
+body.cthulhu-audio-has-bar.cthulhu-audio-pos-bottom:not(.cthulhu-audio-is-minimized) .back-top,
+body.cthulhu-audio-has-bar.cthulhu-audio-pos-bottom:not(.cthulhu-audio-is-minimized) .cthulhu-fx-motion-toggle {
+	bottom: calc(var(--cth-audio-bar-height) + 18px);
+}
+
+/* --------------------------------------------------------------------------
+   PJAX Top Progress Bar
+   -------------------------------------------------------------------------- */
+.cthulhu-pjax-progress {
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 3px;
+	z-index: 100001;
+	pointer-events: none;
+	background: var(--cth-audio-accent);
+	transform-origin: left center;
+	transform: scaleX(0);
+	opacity: 0;
+	transition: transform 0.25s ease, opacity 0.2s ease;
+}
+
+body.admin-bar .cthulhu-pjax-progress {
+	top: 32px;
+}
+
+.cthulhu-pjax-progress.is-loading {
+	opacity: 1;
+	transform: scaleX(0.72);
+}
+
+.cthulhu-pjax-progress.is-finishing {
+	opacity: 1;
+	transform: scaleX(1);
+}
+
+/* --------------------------------------------------------------------------
+   Persistent Sticky Bar Shell
+   -------------------------------------------------------------------------- */
+.cthulhu-audio-bar {
+	position: fixed;
+	left: 0;
+	right: 0;
+	z-index: 9990;
+	font-family: inherit;
+	color: var(--cth-audio-text);
+}
+
+.cthulhu-audio-bar.is-pos-bottom {
+	bottom: 0;
+}
+
+.cthulhu-audio-bar.is-pos-top {
+	top: 0;
+}
+
+body.admin-bar .cthulhu-audio-bar.is-pos-top {
+	top: 32px;
+}
+
+.cthulhu-audio-bar[hidden] {
+	display: none;
+}
+
+.cthulhu-audio-bar-inner {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	min-height: var(--cth-audio-bar-height);
+	padding: 8px 16px;
+	background: color-mix(in srgb, var(--cth-audio-bg) 96%, transparent);
+	backdrop-filter: blur(10px);
+	-webkit-backdrop-filter: blur(10px);
+	border-top: 1px solid var(--cth-audio-border);
+	box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.28);
+}
+
+.cthulhu-audio-bar.is-pos-top .cthulhu-audio-bar-inner {
+	border-top: none;
+	border-bottom: 1px solid var(--cth-audio-border);
+	box-shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+}
+
+/* Minimized state: keep the iframe mounted & audible without display:none! */
+.cthulhu-audio-bar.is-minimized {
+	left: auto;
+	right: 18px;
+	bottom: 18px;
+	width: auto;
+}
+
+.cthulhu-audio-bar.is-pos-top.is-minimized {
+	top: 18px;
+	bottom: auto;
+}
+
+body.admin-bar .cthulhu-audio-bar.is-pos-top.is-minimized {
+	top: 46px;
+}
+
+.cthulhu-audio-bar.is-minimized .cthulhu-audio-bar-inner {
+	position: fixed;
+	bottom: 0;
+	left: 0;
+	width: 1px;
+	height: 1px;
+	min-height: 0;
+	padding: 0;
+	margin: 0;
+	border: 0;
+	opacity: 0;
+	pointer-events: none;
+	overflow: hidden;
+	clip-path: inset(100%);
+	box-shadow: none;
+}
+
+/* --------------------------------------------------------------------------
+   Controls & Buttons
+   -------------------------------------------------------------------------- */
+.cthulhu-audio-controls,
+.cthulhu-audio-meta-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.cthulhu-audio-brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-right: 4px;
+	color: var(--cth-audio-accent);
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.cthulhu-audio-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	height: 36px;
+	padding: 0 10px;
+	border: 1px solid var(--cth-audio-border);
+	border-radius: 4px;
+	background: var(--cth-audio-bg-elevated);
+	color: var(--cth-audio-text);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	line-height: 1;
+	cursor: pointer;
+	text-decoration: none;
+	transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.cthulhu-audio-btn-icon {
+	width: 36px;
+	padding: 0;
+}
+
+.cthulhu-audio-pos-icon,
+.cthulhu-audio-min-icon {
+	transition: transform 0.18s ease;
+}
+
+.cthulhu-audio-bar.is-pos-top .cthulhu-audio-pos-icon,
+.cthulhu-audio-bar.is-pos-top .cthulhu-audio-min-icon {
+	transform: rotate(180deg);
+}
+
+.cthulhu-audio-btn:hover:not(:disabled) {
+	border-color: var(--cth-audio-accent);
+	color: var(--cth-audio-accent);
+}
+
+.cthulhu-audio-btn:focus-visible,
+.cthulhu-audio-pill:focus-visible,
+.cthulhu-audio-playlist-btn:focus-visible {
+	outline: 2px solid var(--cth-audio-focus);
+	outline-offset: 2px;
+}
+
+.cthulhu-audio-btn:disabled {
+	opacity: 0.42;
+	cursor: not-allowed;
+}
+
+.cthulhu-audio-btn[aria-pressed="true"],
+.cthulhu-audio-btn[aria-expanded="true"] {
+	border-color: var(--cth-audio-accent);
+	color: var(--cth-audio-accent);
+}
+
+.cthulhu-audio-btn-primary {
+	background: var(--cth-audio-accent);
+	border-color: var(--cth-audio-accent);
+	color: var(--cthulhu-audio-accent-text);
+	padding: 0 14px;
+}
+
+.cthulhu-audio-btn-primary:hover:not(:disabled) {
+	background: var(--cth-audio-accent-hover);
+	border-color: var(--cth-audio-accent-hover);
+	color: var(--cthulhu-audio-accent-text);
+}
+
+.cthulhu-audio-count {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 20px;
+	height: 20px;
+	padding: 0 5px;
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--cth-audio-accent) 20%, transparent);
+	color: var(--cth-audio-accent);
+	font-size: 11px;
+	font-weight: 700;
+}
+
+/* --------------------------------------------------------------------------
+   Now Playing Typography (Song / Album / Artist) & Bandcamp Iframe Stage
+   -------------------------------------------------------------------------- */
+.cthulhu-audio-now-playing {
+	display: flex;
+	flex-direction: column;
+	justify-content: center;
+	gap: 2px;
+	min-width: 170px;
+	flex: 1 1 240px;
+	overflow: hidden;
+}
+
+.cthulhu-audio-song-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.cthulhu-audio-song-title {
+	font-size: 14px;
+	font-weight: 700;
+	line-height: 1.25;
+	color: var(--cth-audio-text);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cthulhu-audio-song-duration {
+	flex-shrink: 0;
+	font-size: 11px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	padding: 1px 6px;
+	border-radius: 3px;
+	background: var(--cth-audio-bg-elevated);
+	border: 1px solid var(--cth-audio-border);
+	color: var(--cth-audio-muted);
+}
+
+.cthulhu-audio-song-duration[hidden] {
+	display: none;
+}
+
+.cthulhu-audio-song-sub {
+	font-size: 12px;
+	line-height: 1.3;
+	color: var(--cth-audio-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cthulhu-audio-song-sub[hidden] {
+	display: none;
+}
+
+.cthulhu-audio-album-name {
+	color: var(--cth-audio-accent);
+	font-weight: 600;
+}
+
+.cthulhu-audio-artist-name {
+	color: var(--cth-audio-text);
+	opacity: 0.85;
+}
+
+.cthulhu-audio-stage {
+	flex: 1 1 340px;
+	min-width: 240px;
+	max-width: 460px;
+	display: flex;
+	align-items: center;
+}
+
+.cthulhu-audio-iframe-wrap {
+	width: 100%;
+	box-sizing: content-box;
+	height: 42px;
+	border-radius: 4px;
+	overflow: hidden;
+	background: #333333;
+	border: 1px solid var(--cth-audio-border);
+}
+
+.cthulhu-audio-bar.is-full-view .cthulhu-audio-iframe-wrap {
+	height: 260px;
+}
+
+.cthulhu-audio-iframe {
+	display: block;
+	width: 100%;
+	height: 42px;
+	border: 0;
+}
+
+.cthulhu-audio-bar.is-full-view .cthulhu-audio-iframe {
+	height: 260px;
+}
+
+.cthulhu-audio-iframe-wrap[hidden] {
+	display: none;
+}
+
+.cthulhu-audio-stopped-bar {
+	width: 100%;
+	min-height: 42px;
+	padding: 4px 12px;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	border-radius: 4px;
+	border: 1px dashed var(--cth-audio-border);
+	background: var(--cth-audio-bg-elevated);
+}
+
+.cthulhu-audio-stopped-bar[hidden] {
+	display: none;
+}
+
+.cthulhu-audio-stopped-meta {
+	font-size: 13px;
+	color: var(--cth-audio-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   Slide-Up Playlist Drawer
+   -------------------------------------------------------------------------- */
+.cthulhu-audio-drawer {
+	position: absolute;
+	right: 16px;
+	bottom: calc(100% + 8px);
+	width: min(440px, calc(100vw - 32px));
+	max-height: min(60vh, 420px);
+	display: flex;
+	flex-direction: column;
+	background: var(--cth-audio-bg);
+	border: 1px solid var(--cth-audio-border);
+	border-radius: 6px;
+	box-shadow: 0 12px 36px rgba(0, 0, 0, 0.42);
+	overflow: hidden;
+}
+
+.cthulhu-audio-bar.is-pos-top .cthulhu-audio-drawer {
+	bottom: auto;
+	top: calc(100% + 8px);
+}
+
+.cthulhu-audio-drawer[hidden] {
+	display: none;
+}
+
+.cthulhu-audio-drawer-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 10px 14px;
+	border-bottom: 1px solid var(--cth-audio-border);
+	background: var(--cth-audio-bg-elevated);
+}
+
+.cthulhu-audio-drawer-title {
+	font-size: 13px;
+	font-weight: 700;
+	letter-spacing: 0.05em;
+	text-transform: uppercase;
+}
+
+.cthulhu-audio-drawer-tools {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.cthulhu-audio-drawer-body {
+	overflow-y: auto;
+	padding: 8px;
+}
+
+.cthulhu-audio-playlist-items {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.cthulhu-audio-playlist-btn {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 9px 12px;
+	border: 1px solid transparent;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--cth-audio-text);
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+	transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.cthulhu-audio-playlist-btn:hover {
+	background: var(--cth-audio-bg-elevated);
+	border-color: var(--cth-audio-border);
+}
+
+.cthulhu-audio-playlist-btn.is-active {
+	background: color-mix(in srgb, var(--cth-audio-accent) 14%, var(--cth-audio-bg-elevated));
+	border-color: var(--cth-audio-accent);
+}
+
+.cthulhu-audio-playlist-idx {
+	width: 22px;
+	font-size: 12px;
+	font-weight: 700;
+	color: var(--cth-audio-muted);
+	flex-shrink: 0;
+}
+
+.cthulhu-audio-playlist-btn.is-active .cthulhu-audio-playlist-idx {
+	color: var(--cth-audio-accent);
+}
+
+.cthulhu-audio-playlist-info {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	flex: 1;
+}
+
+.cthulhu-audio-playlist-title {
+	font-size: 14px;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cthulhu-audio-playlist-artist {
+	font-size: 12px;
+	color: var(--cth-audio-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cthulhu-audio-playlist-badge {
+	font-size: 10px;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+	padding: 2px 6px;
+	border-radius: 3px;
+	border: 1px solid var(--cth-audio-border);
+	color: var(--cth-audio-muted);
+	flex-shrink: 0;
+}
+
+/* --------------------------------------------------------------------------
+   Minimized Floating Pill
+   -------------------------------------------------------------------------- */
+.cthulhu-audio-pill {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	max-width: min(260px, calc(100vw - 36px));
+	padding: 10px 14px;
+	border: 1px solid var(--cth-audio-accent);
+	border-radius: 999px;
+	background: color-mix(in srgb, var(--cth-audio-bg) 95%, transparent);
+	backdrop-filter: blur(8px);
+	-webkit-backdrop-filter: blur(8px);
+	color: var(--cth-audio-text);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 600;
+	cursor: pointer;
+	box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36);
+	transition: transform 0.16s ease, border-color 0.16s ease;
+}
+
+.cthulhu-audio-pill:hover {
+	transform: translateY(-1px);
+	color: var(--cth-audio-accent);
+}
+
+.cthulhu-audio-pill[hidden] {
+	display: none;
+}
+
+.cthulhu-audio-pill-text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* --------------------------------------------------------------------------
+   Gutenberg Block: Cthulhu Bandcamp Player
+   -------------------------------------------------------------------------- */
+.cthulhu-audio-block {
+	margin: 24px 0;
+	padding: 18px;
+	border: 1px solid var(--cth-audio-border);
+	border-radius: 6px;
+	background: var(--cth-audio-bg);
+	color: var(--cth-audio-text);
+}
+
+.cthulhu-audio-block-heading {
+	margin: 0 0 12px;
+	font-size: 1.05rem;
+	font-weight: 700;
+}
+
+.cthulhu-audio-block-card {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.cthulhu-audio-block-card + .cthulhu-audio-block-card {
+	margin-top: 16px;
+	padding-top: 16px;
+	border-top: 1px solid var(--cth-audio-border);
+}
+
+.cthulhu-audio-block-frame {
+	width: 100%;
+	max-width: 700px;
+	border: 0;
+	border-radius: 4px;
+	display: block;
+}
+
+.cthulhu-audio-block-frame.is-slim {
+	height: 42px;
+}
+
+.cthulhu-audio-block-frame.is-standard {
+	height: 120px;
+}
+
+.cthulhu-audio-block-frame.is-artwork-tracklist {
+	height: 380px;
+}
+
+.cthulhu-audio-block-header {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.cthulhu-audio-block-song {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 16px;
+	font-weight: 700;
+	line-height: 1.3;
+	color: var(--cth-audio-text);
+}
+
+.cthulhu-audio-block-sub {
+	font-size: 13px;
+	line-height: 1.4;
+	color: var(--cth-audio-muted);
+}
+
+.cthulhu-audio-block-sub .cthulhu-audio-album-name {
+	color: var(--cth-audio-accent);
+	font-weight: 600;
+}
+
+.cthulhu-audio-block-sub .cthulhu-audio-artist-name {
+	color: var(--cth-audio-text);
+}
+
+.cthulhu-audio-block-footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	flex-wrap: wrap;
+}
+
+.cthulhu-audio-block-meta {
+	font-size: 13px;
+	color: var(--cth-audio-muted);
+}
+
+.cthulhu-audio-block-meta strong {
+	color: var(--cth-audio-text);
+}
+
+.cthulhu-audio-block-playlist {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.cthulhu-audio-block-playlist-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 12px;
+	border: 1px solid var(--cth-audio-border);
+	border-radius: 4px;
+	background: var(--cth-audio-bg-elevated);
+}
+
+/* --------------------------------------------------------------------------
+   Responsive & Reduced Motion
+   -------------------------------------------------------------------------- */
+@media (max-width: 782px) {
+	body.admin-bar .cthulhu-pjax-progress {
+		top: 46px;
+	}
+
+	body.admin-bar .cthulhu-audio-bar.is-pos-top {
+		top: 46px;
+	}
+
+	body.admin-bar .cthulhu-audio-bar.is-pos-top.is-minimized {
+		top: 56px;
+	}
+
+	.cthulhu-audio-brand-label,
+	.cthulhu-audio-playlist-label {
+		display: none;
+	}
+
+	.cthulhu-audio-bar-inner {
+		flex-wrap: wrap;
+		gap: 8px;
+		padding: 8px 10px;
+	}
+
+	.cthulhu-audio-now-playing {
+		flex: 1 1 140px;
+		min-width: 120px;
+	}
+
+	.cthulhu-audio-stage {
+		order: 3;
+		flex-basis: 100%;
+		max-width: none;
+	}
+
+	.cthulhu-audio-meta-actions {
+		margin-left: auto;
+	}
+
+	:root {
+		--cth-audio-bar-height: 112px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.cthulhu-pjax-progress,
+	.cthulhu-audio-btn,
+	.cthulhu-audio-pill,
+	.cthulhu-audio-playlist-btn,
+	.cthulhu-audio-pos-icon,
+	.cthulhu-audio-min-icon {
+		transition: none !important;
+	}
+}
