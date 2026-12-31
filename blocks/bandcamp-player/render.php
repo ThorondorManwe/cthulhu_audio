@@ -52,15 +52,16 @@ if ( ! is_admin() ) {
 			<?php foreach ( $items as $item ) : ?>
 				<?php
 				$payload = array(
-					'type'           => $item['type'],
-					'id'             => $item['id'],
-					'track_id'       => $item['track_id'],
-					'title'          => $item['title'],
-					'album'          => $item['album'],
-					'artist'         => $item['artist'],
-					'duration'       => $item['duration'],
-					'source_url'     => $item['source_url'],
-					'slim_embed_url' => cthulhu_audio_build_embed_url(
+					'type'               => $item['type'],
+					'id'                 => $item['id'],
+					'track_id'           => $item['track_id'],
+					'title'              => $item['title'],
+					'album'              => $item['album'],
+					'artist'             => $item['artist'],
+					'duration'           => $item['duration'],
+					'source_url'         => $item['source_url'],
+					'tracks'             => $item['tracks'],
+					'slim_embed_url'     => cthulhu_audio_build_embed_url(
 						$item,
 						array(
 							'layout'  => 'slim',
@@ -68,7 +69,15 @@ if ( ! is_admin() ) {
 							'linkcol' => $colors['linkcol'],
 						)
 					),
-					'full_embed_url' => cthulhu_audio_build_embed_url(
+					'standard_embed_url' => cthulhu_audio_build_embed_url(
+						$item,
+						array(
+							'layout'  => 'standard',
+							'bgcol'   => $colors['bgcol'],
+							'linkcol' => $colors['linkcol'],
+						)
+					),
+					'full_embed_url'     => cthulhu_audio_build_embed_url(
 						$item,
 						array(
 							'layout'  => 'artwork-tracklist',
@@ -127,15 +136,16 @@ if ( ! is_admin() ) {
 				)
 			);
 			$payload   = array(
-				'type'           => $item['type'],
-				'id'             => $item['id'],
-				'track_id'       => $item['track_id'],
-				'title'          => $item['title'],
-				'album'          => $item['album'],
-				'artist'         => $item['artist'],
-				'duration'       => $item['duration'],
-				'source_url'     => $item['source_url'],
-				'slim_embed_url' => cthulhu_audio_build_embed_url(
+				'type'               => $item['type'],
+				'id'                 => $item['id'],
+				'track_id'           => $item['track_id'],
+				'title'              => $item['title'],
+				'album'              => $item['album'],
+				'artist'             => $item['artist'],
+				'duration'           => $item['duration'],
+				'source_url'         => $item['source_url'],
+				'tracks'             => $item['tracks'],
+				'slim_embed_url'     => cthulhu_audio_build_embed_url(
 					$item,
 					array(
 						'layout'  => 'slim',
@@ -143,7 +153,15 @@ if ( ! is_admin() ) {
 						'linkcol' => $colors['linkcol'],
 					)
 				),
-				'full_embed_url' => cthulhu_audio_build_embed_url(
+				'standard_embed_url' => cthulhu_audio_build_embed_url(
+					$item,
+					array(
+						'layout'  => 'standard',
+						'bgcol'   => $colors['bgcol'],
+						'linkcol' => $colors['linkcol'],
+					)
+				),
+				'full_embed_url'     => cthulhu_audio_build_embed_url(
 					$item,
 					array(
 						'layout'  => 'artwork-tracklist',

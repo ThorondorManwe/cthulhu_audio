@@ -180,10 +180,49 @@ function cthulhu_audio_sanitize_source_url( $url ) {
 }
 
 /**
+ * Sanitize an array of nested track metadata entries belonging to a Bandcamp album.
+ *
+ * @param mixed $raw_tracks Raw tracks array.
+ * @return array<int, array<string, string|int>>
+ */
+function cthulhu_audio_sanitize_tracks( $raw_tracks ) {
+	if ( ! is_array( $raw_tracks ) ) {
+		return array();
+	}
+	$tracks = array();
+	$idx    = 1;
+	foreach ( $raw_tracks as $entry ) {
+		if ( ! is_array( $entry ) ) {
+			continue;
+		}
+		$title = isset( $entry['title'] ) ? sanitize_text_field( (string) $entry['title'] ) : '';
+		if ( '' === $title ) {
+			continue;
+		}
+		$tid        = isset( $entry['track_id'] ) ? preg_replace( '/[^0-9]/', '', (string) $entry['track_id'] ) : '';
+		$track_num  = isset( $entry['track_num'] ) && is_numeric( $entry['track_num'] ) ? max( 1, (int) $entry['track_num'] ) : $idx;
+		$duration   = isset( $entry['duration'] ) ? cthulhu_audio_format_duration( $entry['duration'] ) : '';
+		$source_url = isset( $entry['source_url'] ) ? cthulhu_audio_sanitize_source_url( (string) $entry['source_url'] ) : '';
+		$tracks[]   = array(
+			'track_num'  => $track_num,
+			'track_id'   => strlen( $tid ) <= 20 ? $tid : '',
+			'title'      => $title,
+			'duration'   => $duration,
+			'source_url' => $source_url,
+		);
+		$idx++;
+		if ( count( $tracks ) >= 50 ) {
+			break;
+		}
+	}
+	return $tracks;
+}
+
+/**
  * Sanitize a single normalized Bandcamp playlist item.
  *
  * @param array<string, mixed> $item Raw item array.
- * @return array<string, string>|null Normalized item or null if invalid.
+ * @return array<string, mixed>|null Normalized item or null if invalid.
  */
 function cthulhu_audio_sanitize_item( $item ) {
 	if ( ! is_array( $item ) ) {
@@ -222,6 +261,7 @@ function cthulhu_audio_sanitize_item( $item ) {
 	$duration   = isset( $item['duration'] ) ? cthulhu_audio_format_duration( $item['duration'] ) : '';
 	$source_raw = isset( $item['source_url'] ) ? (string) $item['source_url'] : ( isset( $item['sourceUrl'] ) ? (string) $item['sourceUrl'] : '' );
 	$source_url = cthulhu_audio_sanitize_source_url( $source_raw );
+	$tracks     = 'album' === $type ? cthulhu_audio_sanitize_tracks( $item['tracks'] ?? array() ) : array();
 
 	return array(
 		'type'       => $type,
@@ -232,6 +272,7 @@ function cthulhu_audio_sanitize_item( $item ) {
 		'artist'     => $artist,
 		'duration'   => $duration,
 		'source_url' => $source_url,
+		'tracks'     => $tracks,
 	);
 }
 
@@ -576,10 +617,68 @@ function cthulhu_audio_extract_metadata_from_html( $html, $source_url = '' ) {
 }
 
 /**
- * Fetch a Bandcamp release URL on the server (with SSRF protection) and extract all tracks (or single release item).
+ * Extract a unified Bandcamp album item (with nested tracks[] metadata and empty track_id so
+ * Bandcamp's 120px Standard Album Player enables native auto-playing Next/Prev & auto-advance),
+ * or a single track item for /track/ pages.
+ *
+ * @param string $html       HTML body from a Bandcamp release page.
+ * @param string $source_url Original page URL.
+ * @return array<string, mixed>|null Normalized release item or null if not found.
+ */
+function cthulhu_audio_extract_album_bundle_from_html( $html, $source_url = '' ) {
+	$base   = cthulhu_audio_extract_metadata_from_html( $html, $source_url );
+	$tracks = cthulhu_audio_extract_tracks_from_html( $html, $source_url );
+
+	if ( null === $base && empty( $tracks ) ) {
+		return null;
+	}
+
+	if ( null !== $base && 'album' === $base['type'] ) {
+		$nested = array();
+		$num    = 1;
+		foreach ( $tracks as $track ) {
+			if ( empty( $track['track_id'] ) ) {
+				continue;
+			}
+			$nested[] = array(
+				'track_num'  => $num,
+				'track_id'   => $track['track_id'],
+				'title'      => $track['title'],
+				'duration'   => $track['duration'],
+				'source_url' => $track['source_url'],
+			);
+			$num++;
+		}
+		$album_title = '' !== $base['title'] ? $base['title'] : ( ! empty( $tracks[0]['album'] ) ? $tracks[0]['album'] : '' );
+		$artist_name = '' !== $base['artist'] ? $base['artist'] : ( ! empty( $tracks[0]['artist'] ) ? $tracks[0]['artist'] : '' );
+
+		return cthulhu_audio_sanitize_item(
+			array(
+				'type'       => 'album',
+				'id'         => $base['id'],
+				'track_id'   => '',
+				'title'      => $album_title,
+				'album'      => $album_title,
+				'artist'     => $artist_name,
+				'duration'   => '',
+				'source_url' => $base['source_url'],
+				'tracks'     => $nested,
+			)
+		);
+	}
+
+	if ( ! empty( $tracks ) ) {
+		return $tracks[0];
+	}
+
+	return $base;
+}
+
+/**
+ * Fetch a Bandcamp release URL on the server (with SSRF protection) and extract a unified album/track item.
  *
  * @param string $url Bandcamp album or track URL.
- * @return array<string, mixed>|WP_Error Normalized first item with an 'items' array of all extracted tracks.
+ * @return array<string, mixed>|WP_Error Normalized release item (with nested tracks[] for albums).
  */
 function cthulhu_audio_resolve_bandcamp_url( $url ) {
 	$clean_url = cthulhu_audio_sanitize_source_url( $url );
@@ -595,7 +694,6 @@ function cthulhu_audio_resolve_bandcamp_url( $url ) {
 	if ( false !== stripos( $clean_url, 'bandcamp.com/EmbeddedPlayer/' ) ) {
 		$parsed = cthulhu_audio_parse_bandcamp_embed( $clean_url );
 		if ( null !== $parsed ) {
-			$parsed['items'] = array( $parsed );
 			return $parsed;
 		}
 	}
@@ -648,9 +746,9 @@ function cthulhu_audio_resolve_bandcamp_url( $url ) {
 	}
 
 	$body   = wp_remote_retrieve_body( $response );
-	$tracks = cthulhu_audio_extract_tracks_from_html( $body, $clean_url );
+	$bundle = cthulhu_audio_extract_album_bundle_from_html( $body, $clean_url );
 
-	if ( empty( $tracks ) ) {
+	if ( null === $bundle ) {
 		return new WP_Error(
 			'cthulhu_audio_parse_failed',
 			__( 'No Bandcamp album or track ID was found at that URL. Verify it is a Bandcamp release page or paste the Bandcamp Embed code directly.', 'cthulhu-audio-player' ),
@@ -658,9 +756,7 @@ function cthulhu_audio_resolve_bandcamp_url( $url ) {
 		);
 	}
 
-	$primary          = $tracks[0];
-	$primary['items'] = $tracks;
-	return $primary;
+	return $bundle;
 }
 
 /**

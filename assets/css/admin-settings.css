@@ -111,3 +111,16 @@
 .cthulhu-audio-custom-colors[hidden] {
 	display: none;
 }
+
+.cthulhu-audio-admin-tracks {
+	margin: 10px 0 0 18px;
+	padding: 0;
+	font-size: 12px;
+	color: #50575e;
+	columns: 2;
+	column-gap: 24px;
+}
+
+.cthulhu-audio-admin-tracks li {
+	margin-bottom: 3px;
+}

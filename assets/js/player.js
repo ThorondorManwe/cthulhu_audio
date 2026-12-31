@@ -40,6 +40,10 @@
 			segs.push('size=large', 'bgcol=' + bgcol, 'linkcol=' + linkcol, 'tracklist=true', 'artwork=small');
 			if (item.type === 'album' && trackId) segs.push('track=' + trackId);
 			segs.push('transparent=true');
+		} else if (layout === 'standard') {
+			segs.push('size=large', 'bgcol=' + bgcol, 'linkcol=' + linkcol, 'tracklist=false', 'artwork=small');
+			if (item.type === 'album' && trackId) segs.push('track=' + trackId);
+			segs.push('transparent=true');
 		} else {
 			segs.push('size=small', 'bgcol=' + bgcol, 'linkcol=' + linkcol);
 			if (item.type === 'album' && trackId) segs.push('track=' + trackId);
@@ -54,6 +58,18 @@
 		const id = String(raw.id || '').replace(/[^0-9]/g, '');
 		if (!id) return null;
 		const trackId = String(raw.track_id || raw.trackId || '').replace(/[^0-9]/g, '');
+		const rawTracks = Array.isArray(raw.tracks) ? raw.tracks : [];
+		const tracks = rawTracks
+			.filter(function (t) { return t && typeof t.title === 'string' && t.title.trim(); })
+			.map(function (t, i) {
+				return {
+					track_num: t.track_num || i + 1,
+					track_id: String(t.track_id || '').replace(/[^0-9]/g, ''),
+					title: String(t.title),
+					duration: String(t.duration || ''),
+					source_url: typeof t.source_url === 'string' && t.source_url.startsWith('https://') ? t.source_url : '',
+				};
+			});
 		const item = {
 			type: raw.type,
 			id: id,
@@ -65,11 +81,16 @@
 			source_url: typeof raw.source_url === 'string' && raw.source_url.startsWith('https://')
 				? raw.source_url
 				: (typeof raw.sourceUrl === 'string' && raw.sourceUrl.startsWith('https://') ? raw.sourceUrl : ''),
+			tracks: tracks,
 			slim_embed_url: raw.slim_embed_url || '',
+			standard_embed_url: raw.standard_embed_url || '',
 			full_embed_url: raw.full_embed_url || '',
 		};
 		if (!item.slim_embed_url) {
 			item.slim_embed_url = buildBandcampUrl(item, colors, 'slim');
+		}
+		if (!item.standard_embed_url) {
+			item.standard_embed_url = buildBandcampUrl(item, colors, 'standard');
 		}
 		if (!item.full_embed_url) {
 			item.full_embed_url = buildBandcampUrl(item, colors, 'artwork-tracklist');
@@ -140,6 +161,7 @@
 		let position = (savedPosition === 'top' || savedPosition === 'bottom')
 			? savedPosition
 			: (cfg.barPosition === 'top' ? 'top' : 'bottom');
+		const playerStyle = cfg.barPlayerStyle === 'slim' ? 'slim' : 'standard';
 
 		const prevBtn = barEl.querySelector('[data-audio-prev]');
 		const nextBtn = barEl.querySelector('[data-audio-next]');
@@ -181,15 +203,20 @@
 			if (!document.body) return;
 			const hasItems = playlist.length > 0;
 			const isTop = position === 'top';
+			const isStandard = playerStyle === 'standard';
 			barEl.hidden = !hasItems;
 			barEl.classList.toggle('is-empty', !hasItems);
 			barEl.classList.toggle('is-pos-top', isTop);
 			barEl.classList.toggle('is-pos-bottom', !isTop);
+			barEl.classList.toggle('is-style-standard', isStandard);
+			barEl.classList.toggle('is-style-slim', !isStandard);
 			document.body.classList.toggle('cthulhu-audio-has-bar', hasItems);
 			document.body.classList.toggle('cthulhu-audio-is-minimized', hasItems && isMinimized);
 			if (hasItems) {
 				document.body.classList.toggle('cthulhu-audio-pos-top', isTop);
 				document.body.classList.toggle('cthulhu-audio-pos-bottom', !isTop);
+				document.body.classList.toggle('cthulhu-audio-style-standard', isStandard);
+				document.body.classList.toggle('cthulhu-audio-style-slim', !isStandard);
 			}
 			if (posToggleBtn) {
 				const label = isTop
@@ -217,7 +244,10 @@
 		}
 
 		function renderPlaylistDrawer() {
-			if (countEl) countEl.textContent = String(playlist.length);
+			const singleAlbumTracks = playlist.length === 1 && playlist[0] && Array.isArray(playlist[0].tracks) && playlist[0].tracks.length > 0
+				? playlist[0].tracks.length
+				: playlist.length;
+			if (countEl) countEl.textContent = String(singleAlbumTracks);
 			if (!playlistList) return;
 			playlistList.innerHTML = '';
 
@@ -252,7 +282,10 @@
 
 				const badge = document.createElement('span');
 				badge.className = 'cthulhu-audio-playlist-badge';
-				badge.textContent = item.duration || (item.type === 'album' ? (i18n.albumBadge || 'Album') : (i18n.trackBadge || 'Track'));
+				const trackCount = Array.isArray(item.tracks) ? item.tracks.length : 0;
+				badge.textContent = trackCount > 0
+					? trackCount + ' tracks'
+					: (item.duration || (item.type === 'album' ? (i18n.albumBadge || 'Album') : (i18n.trackBadge || 'Track')));
 
 				btn.appendChild(num);
 				btn.appendChild(info);
@@ -263,6 +296,32 @@
 				});
 
 				li.appendChild(btn);
+
+				if (trackCount > 0 && idx === currentIndex) {
+					const trackOl = document.createElement('ol');
+					trackOl.className = 'cthulhu-audio-drawer-tracks';
+					item.tracks.forEach(function (track, tIdx) {
+						const tLi = document.createElement('li');
+						tLi.className = 'cthulhu-audio-drawer-track-row';
+						const tNum = document.createElement('span');
+						tNum.className = 'cthulhu-audio-drawer-track-num';
+						tNum.textContent = String(track.track_num || tIdx + 1).padStart(2, '0');
+						const tTitle = document.createElement('span');
+						tTitle.className = 'cthulhu-audio-drawer-track-title';
+						tTitle.textContent = track.title;
+						tLi.appendChild(tNum);
+						tLi.appendChild(tTitle);
+						if (track.duration) {
+							const tDur = document.createElement('span');
+							tDur.className = 'cthulhu-audio-drawer-track-dur';
+							tDur.textContent = track.duration;
+							tLi.appendChild(tDur);
+						}
+						trackOl.appendChild(tLi);
+					});
+					li.appendChild(trackOl);
+				}
+
 				playlistList.appendChild(li);
 			});
 		}
@@ -270,9 +329,17 @@
 		function updateTrackUi(reloadIframe) {
 			const item = getCurrentItem();
 			const multi = playlist.length > 1;
+			const isStandard = playerStyle === 'standard';
+			const hideNav = isStandard && !multi;
 
-			if (prevBtn) prevBtn.disabled = !multi;
-			if (nextBtn) nextBtn.disabled = !multi;
+			if (prevBtn) {
+				prevBtn.disabled = !multi;
+				prevBtn.hidden = hideNav;
+			}
+			if (nextBtn) {
+				nextBtn.disabled = !multi;
+				nextBtn.hidden = hideNav;
+			}
 			if (stopBtn) stopBtn.disabled = !item || isStopped;
 
 			if (viewToggle) {
@@ -296,11 +363,13 @@
 			if (item.album && item.album !== item.title) metaParts.push(item.album);
 			if (item.artist) metaParts.push(item.artist);
 			const labelText = metaParts.join(' — ');
+			const trackCount = Array.isArray(item.tracks) ? item.tracks.length : 0;
 
 			if (songTitleEl) songTitleEl.textContent = item.title;
 			if (songDurationEl) {
-				songDurationEl.textContent = item.duration || '';
-				songDurationEl.hidden = !item.duration;
+				const badgeText = item.duration || (trackCount > 0 ? trackCount + ' tracks' : '');
+				songDurationEl.textContent = badgeText;
+				songDurationEl.hidden = !badgeText;
 			}
 			if (songSubEl) {
 				songSubEl.innerHTML = '';
@@ -349,7 +418,8 @@
 						iframeEl.setAttribute('src', 'about:blank');
 					}
 				} else if (reloadIframe) {
-					const targetUrl = isFullView ? item.full_embed_url : item.slim_embed_url;
+					const baseUrl = isStandard ? item.standard_embed_url : item.slim_embed_url;
+					const targetUrl = isFullView ? item.full_embed_url : baseUrl;
 					if (targetUrl && iframeEl.getAttribute('src') !== targetUrl) {
 						iframeEl.setAttribute('src', targetUrl);
 					}
@@ -518,6 +588,7 @@
 					isFullView: isFullView,
 					isDrawerOpen: isDrawerOpen,
 					position: position,
+					playerStyle: playerStyle,
 				};
 			},
 			selectIndex: selectIndex,

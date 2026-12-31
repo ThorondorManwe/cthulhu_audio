@@ -19,7 +19,8 @@ function cthulhu_audio_get_default_settings() {
 		'enable_sticky_bar'  => true,
 		'enable_pjax'        => true,
 		'bar_position'       => 'bottom',
-		'desktop_initial'    => 'expanded',
+		'bar_player_style'   => 'standard',
+		'desktop_initial'    => 'minimized',
 		'mobile_initial'     => 'minimized',
 		'embed_theme'        => 'auto',
 		'custom_bgcol'       => '#151a23',
@@ -95,9 +96,14 @@ function cthulhu_audio_sanitize_settings( $input ) {
 		$bar_position = 'bottom';
 	}
 
-	$desktop_initial = isset( $input['desktop_initial'] ) ? sanitize_key( (string) $input['desktop_initial'] ) : 'expanded';
+	$bar_player_style = isset( $input['bar_player_style'] ) ? sanitize_key( (string) $input['bar_player_style'] ) : 'standard';
+	if ( ! in_array( $bar_player_style, array( 'standard', 'slim' ), true ) ) {
+		$bar_player_style = 'standard';
+	}
+
+	$desktop_initial = isset( $input['desktop_initial'] ) ? sanitize_key( (string) $input['desktop_initial'] ) : 'minimized';
 	if ( ! in_array( $desktop_initial, array( 'expanded', 'minimized' ), true ) ) {
-		$desktop_initial = 'expanded';
+		$desktop_initial = 'minimized';
 	}
 
 	$mobile_initial = isset( $input['mobile_initial'] ) ? sanitize_key( (string) $input['mobile_initial'] ) : 'minimized';
@@ -145,6 +151,7 @@ function cthulhu_audio_sanitize_settings( $input ) {
 		'enable_sticky_bar'  => ! empty( $input['enable_sticky_bar'] ),
 		'enable_pjax'        => ! empty( $input['enable_pjax'] ),
 		'bar_position'       => $bar_position,
+		'bar_player_style'   => $bar_player_style,
 		'desktop_initial'    => $desktop_initial,
 		'mobile_initial'     => $mobile_initial,
 		'embed_theme'        => $embed_theme,
@@ -283,7 +290,6 @@ function cthulhu_audio_rest_resolve_bandcamp( WP_REST_Request $request ) {
 	// First try parsing as embed HTML or direct EmbeddedPlayer URL (no external HTTP needed).
 	$parsed = cthulhu_audio_parse_bandcamp_embed( $raw );
 	if ( null !== $parsed ) {
-		$parsed['items'] = array( $parsed );
 		return rest_ensure_response( $parsed );
 	}
 
@@ -389,13 +395,25 @@ function cthulhu_audio_render_settings_page() {
 						</td>
 					</tr>
 					<tr>
+						<th scope="row"><label for="cthulhu-audio-bar-style"><?php esc_html_e( 'Sticky Bar Player Style', 'cthulhu-audio-player' ); ?></label></th>
+						<td>
+							<select id="cthulhu-audio-bar-style" name="cthulhu_audio_player_settings[bar_player_style]">
+								<option value="standard" <?php selected( $settings['bar_player_style'], 'standard' ); ?>><?php esc_html_e( 'Standard Album Player (120px) — Built-in auto-play Next/Prev & cover art (Recommended)', 'cthulhu-audio-player' ); ?></option>
+								<option value="slim" <?php selected( $settings['bar_player_style'], 'slim' ); ?>><?php esc_html_e( 'Compact Slim Bar (42px) — Minimal height', 'cthulhu-audio-player' ); ?></option>
+							</select>
+							<p class="description">
+								<?php esc_html_e( 'The 120px Standard Album Player displays Bandcamp\'s own |<< / >>| buttons so clicking Next immediately auto-plays the next song and albums auto-advance through every track.', 'cthulhu-audio-player' ); ?>
+							</p>
+						</td>
+					</tr>
+					<tr>
 						<th scope="row"><?php esc_html_e( 'Initial State on First Visit', 'cthulhu-audio-player' ); ?></th>
 						<td>
 							<fieldset>
 								<label for="cthulhu-audio-desktop-initial"><?php esc_html_e( 'Desktop:', 'cthulhu-audio-player' ); ?></label>
 								<select id="cthulhu-audio-desktop-initial" name="cthulhu_audio_player_settings[desktop_initial]">
+									<option value="minimized" <?php selected( $settings['desktop_initial'], 'minimized' ); ?>><?php esc_html_e( 'Collapsed floating pill (Recommended)', 'cthulhu-audio-player' ); ?></option>
 									<option value="expanded" <?php selected( $settings['desktop_initial'], 'expanded' ); ?>><?php esc_html_e( 'Expanded sticky bar', 'cthulhu-audio-player' ); ?></option>
-									<option value="minimized" <?php selected( $settings['desktop_initial'], 'minimized' ); ?>><?php esc_html_e( 'Collapsed floating pill', 'cthulhu-audio-player' ); ?></option>
 								</select>
 								&nbsp;&nbsp;
 								<label for="cthulhu-audio-mobile-initial"><?php esc_html_e( 'Mobile:', 'cthulhu-audio-player' ); ?></label>

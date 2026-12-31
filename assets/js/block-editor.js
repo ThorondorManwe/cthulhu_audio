@@ -131,8 +131,7 @@
 					data: { input: trimmed },
 				})
 					.then(function (resolved) {
-						const incoming = Array.isArray(resolved && resolved.items) && resolved.items.length ? resolved.items : [resolved];
-						setAttributes({ items: items.concat(incoming) });
+						setAttributes({ items: items.concat([resolved]) });
 						setRawInput('');
 					})
 					.catch(function (err) {
@@ -251,7 +250,9 @@
 										el('strong', null, item.title || ('Bandcamp #' + item.id)),
 										item.album && item.album !== item.title ? el('span', null, ' · ' + item.album) : null,
 										item.artist ? el('span', null, ' — ' + item.artist) : null,
-										item.duration ? el('span', { style: { marginLeft: '6px', opacity: 0.75 } }, '(' + item.duration + ')') : null
+										Array.isArray(item.tracks) && item.tracks.length
+											? el('span', { style: { marginLeft: '6px', opacity: 0.75 } }, '(' + item.tracks.length + ' tracks)')
+											: (item.duration ? el('span', { style: { marginLeft: '6px', opacity: 0.75 } }, '(' + item.duration + ')') : null)
 									),
 									el(
 										'div',

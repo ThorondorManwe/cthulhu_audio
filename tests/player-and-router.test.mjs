@@ -186,28 +186,29 @@ test('router bailout detects missing main container and Gravity Forms', () => {
 	assert.equal(shouldBailoutDocument(gformDoc, '#main-content'), true);
 });
 
-test('player defaults to expanded on desktop and minimized pill on mobile', () => {
+test('player honors configured minimized pill default on desktop and mobile while keeping iframe mounted', () => {
 	const items = [
-		{ type: 'album', id: '111', title: 'Poe Is Dead EP', artist: 'Los Carniceros del Norte', source_url: 'https://loscarniceros.bandcamp.com/album/poe-is-dead-ep' },
-		{ type: 'track', id: '222', title: 'Second Track', artist: 'Artist B' },
+		{ type: 'album', id: '4048883024', title: 'Poe is Dead EP', artist: 'Los Carniceros del Norte', source_url: 'https://loscarniceros.bandcamp.com/album/poe-is-dead-ep' },
 	];
 
 	const desktop = loadPlayerSandbox(false);
 	const dUi = buildPlayerBarEl();
 	const dCtrl = desktop.sandbox.cthulhuAudioCreateController(dUi.bar, {
 		playlist: items,
-		desktopInitial: 'expanded',
+		desktopInitial: 'minimized',
 		mobileInitial: 'minimized',
 		barPosition: 'bottom',
 	});
-	assert.equal(dCtrl.getState().isMinimized, false);
-	assert.equal(desktop.body.classList.contains('cthulhu-audio-is-minimized'), false);
+	assert.equal(dCtrl.getState().isMinimized, true);
+	assert.equal(desktop.body.classList.contains('cthulhu-audio-is-minimized'), true);
+	assert.equal(dUi.parts['[data-audio-expand]'].hidden, false);
+	assert.match(dUi.parts['[data-audio-iframe]'].getAttribute('src'), /bandcamp\.com\/EmbeddedPlayer/);
 
 	const mobile = loadPlayerSandbox(true);
 	const mUi = buildPlayerBarEl();
 	const mCtrl = mobile.sandbox.cthulhuAudioCreateController(mUi.bar, {
 		playlist: items,
-		desktopInitial: 'expanded',
+		desktopInitial: 'minimized',
 		mobileInitial: 'minimized',
 		barPosition: 'bottom',
 	});
@@ -321,7 +322,52 @@ test('player displays song title, album name, artist, and duration clearly acros
 	ctrl.next();
 	assert.equal(parts['[data-audio-song-title]'].textContent, 'El Cuervo');
 	assert.equal(parts['[data-audio-song-duration]'].textContent, '06:01');
-	assert.match(parts['[data-audio-iframe]'].getAttribute('src'), /\/album=4048883024\/size=small\/bgcol=333333\/linkcol=2dd4bf\/track=561472018\/transparent=true\//);
+	assert.match(parts['[data-audio-iframe]'].getAttribute('src'), /\/album=4048883024\/size=large\/bgcol=333333\/linkcol=2dd4bf\/tracklist=false\/artwork=small\/track=561472018\/transparent=true\//);
+});
+
+test('standard 120px album mode hides outer prev/next for a single album, uses full-album embed URL, and lists tracks in drawer', () => {
+	const { sandbox, body } = loadPlayerSandbox(false);
+	const { bar, parts } = buildPlayerBarEl();
+	const ctrl = sandbox.cthulhuAudioCreateController(bar, {
+		playlist: [
+			{
+				type: 'album',
+				id: '4048883024',
+				track_id: '',
+				title: 'Poe is Dead EP',
+				album: 'Poe is Dead EP',
+				artist: 'Los Carniceros del Norte',
+				tracks: [
+					{ track_num: 1, track_id: '2196988183', title: 'El Gato Negro', duration: '06:12' },
+					{ track_num: 2, track_id: '561472018', title: 'El Cuervo', duration: '06:02' },
+				],
+			},
+		],
+		barPlayerStyle: 'standard',
+		colors: { bgcol: '333333', linkcol: '2dd4bf' },
+		desktopInitial: 'expanded',
+		mobileInitial: 'minimized',
+	});
+
+	assert.equal(ctrl.getState().playerStyle, 'standard');
+	assert.equal(bar.classList.contains('is-style-standard'), true);
+	assert.equal(body.classList.contains('cthulhu-audio-style-standard'), true);
+	assert.equal(parts['[data-audio-prev]'].hidden, true);
+	assert.equal(parts['[data-audio-next]'].hidden, true);
+	assert.equal(parts['[data-audio-count]'].textContent, '2');
+
+	// Reload triggers full-album 120px standard URL (without track= lock so Bandcamp |<< / >>| auto-plays).
+	ctrl.stop();
+	ctrl.reload();
+	assert.equal(
+		parts['[data-audio-iframe]'].getAttribute('src'),
+		'https://bandcamp.com/EmbeddedPlayer/album=4048883024/size=large/bgcol=333333/linkcol=2dd4bf/tracklist=false/artwork=small/transparent=true/'
+	);
+
+	// Adding a second album via playItem reveals outer prev/next release buttons.
+	ctrl.playItem({ type: 'album', id: '999999', title: 'Second Album', artist: 'Band Two' });
+	assert.equal(parts['[data-audio-prev]'].hidden, false);
+	assert.equal(parts['[data-audio-next]'].hidden, false);
 });
 
 test('Gutenberg block registers cthulhu-audio/bandcamp-player with aligned attributes', () => {

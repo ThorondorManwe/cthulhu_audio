@@ -16,6 +16,10 @@
 	--cth-audio-focus: var(--cth-focus-dark, #e5c17b);
 }
 
+body.cthulhu-audio-style-standard {
+	--cth-audio-bar-height: 138px;
+}
+
 /* Reserve bottom/top space so the sticky bar never covers footer links or controls. */
 body.cthulhu-audio-has-bar.cthulhu-audio-pos-bottom:not(.cthulhu-audio-is-minimized) {
 	padding-bottom: var(--cth-audio-bar-height);
@@ -321,12 +325,22 @@ body.admin-bar .cthulhu-audio-bar.is-pos-top.is-minimized {
 	opacity: 0.85;
 }
 
+.cthulhu-audio-bar.is-style-standard .cthulhu-audio-now-playing {
+	flex: 0 1 220px;
+	min-width: 155px;
+}
+
 .cthulhu-audio-stage {
 	flex: 1 1 340px;
 	min-width: 240px;
 	max-width: 460px;
 	display: flex;
 	align-items: center;
+}
+
+.cthulhu-audio-bar.is-style-standard .cthulhu-audio-stage {
+	flex: 1 1 520px;
+	max-width: 700px;
 }
 
 .cthulhu-audio-iframe-wrap {
@@ -339,8 +353,12 @@ body.admin-bar .cthulhu-audio-bar.is-pos-top.is-minimized {
 	border: 1px solid var(--cth-audio-border);
 }
 
+.cthulhu-audio-bar.is-style-standard .cthulhu-audio-iframe-wrap {
+	height: 120px;
+}
+
 .cthulhu-audio-bar.is-full-view .cthulhu-audio-iframe-wrap {
-	height: 260px;
+	height: 320px;
 }
 
 .cthulhu-audio-iframe {
@@ -350,8 +368,16 @@ body.admin-bar .cthulhu-audio-bar.is-pos-top.is-minimized {
 	border: 0;
 }
 
+.cthulhu-audio-bar.is-style-standard .cthulhu-audio-iframe {
+	height: 120px;
+}
+
 .cthulhu-audio-bar.is-full-view .cthulhu-audio-iframe {
-	height: 260px;
+	height: 320px;
+}
+
+.cthulhu-audio-btn[hidden] {
+	display: none;
 }
 
 .cthulhu-audio-iframe-wrap[hidden] {
@@ -520,9 +546,71 @@ body.admin-bar .cthulhu-audio-bar.is-pos-top.is-minimized {
 	flex-shrink: 0;
 }
 
+.cthulhu-audio-drawer-tracks {
+	list-style: none;
+	margin: 6px 0 4px 12px;
+	padding: 6px 8px 6px 12px;
+	border-left: 2px solid color-mix(in srgb, var(--cth-audio-accent) 45%, transparent);
+	display: flex;
+	flex-direction: column;
+	gap: 5px;
+}
+
+.cthulhu-audio-drawer-track-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 12.5px;
+	line-height: 1.35;
+	color: var(--cth-audio-text);
+}
+
+.cthulhu-audio-drawer-track-num {
+	font-size: 11px;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	color: var(--cth-audio-accent);
+	width: 18px;
+	flex-shrink: 0;
+}
+
+.cthulhu-audio-drawer-track-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.cthulhu-audio-drawer-track-dur {
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--cth-audio-muted);
+	flex-shrink: 0;
+}
+
 /* --------------------------------------------------------------------------
-   Minimized Floating Pill
+   Minimized Floating Pill (with gentle attention bounce)
    -------------------------------------------------------------------------- */
+@keyframes cthulhu-audio-pill-bounce {
+	0%, 62%, 100% {
+		transform: translateY(0);
+		box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36), 0 0 0 0 color-mix(in srgb, var(--cth-audio-accent) 0%, transparent);
+	}
+	72% {
+		transform: translateY(-6px);
+		box-shadow: 0 11px 26px rgba(0, 0, 0, 0.44), 0 0 0 4px color-mix(in srgb, var(--cth-audio-accent) 24%, transparent);
+	}
+	80% {
+		transform: translateY(0);
+		box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36), 0 0 0 0 color-mix(in srgb, var(--cth-audio-accent) 0%, transparent);
+	}
+	88% {
+		transform: translateY(-3px);
+		box-shadow: 0 9px 24px rgba(0, 0, 0, 0.4), 0 0 0 2px color-mix(in srgb, var(--cth-audio-accent) 16%, transparent);
+	}
+}
+
 .cthulhu-audio-pill {
 	display: inline-flex;
 	align-items: center;
@@ -540,11 +628,14 @@ body.admin-bar .cthulhu-audio-bar.is-pos-top.is-minimized {
 	font-weight: 600;
 	cursor: pointer;
 	box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36);
-	transition: transform 0.16s ease, border-color 0.16s ease;
+	animation: cthulhu-audio-pill-bounce 3.6s ease-in-out infinite;
+	transition: transform 0.16s ease, border-color 0.16s ease, color 0.16s ease;
 }
 
-.cthulhu-audio-pill:hover {
-	transform: translateY(-1px);
+.cthulhu-audio-pill:hover,
+.cthulhu-audio-pill:focus-visible {
+	animation-play-state: paused;
+	transform: translateY(-2px);
 	color: var(--cth-audio-accent);
 }
 
@@ -721,6 +812,10 @@ body.admin-bar .cthulhu-audio-bar.is-pos-top.is-minimized {
 	:root {
 		--cth-audio-bar-height: 112px;
 	}
+
+	body.cthulhu-audio-style-standard {
+		--cth-audio-bar-height: 190px;
+	}
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -731,5 +826,6 @@ body.admin-bar .cthulhu-audio-bar.is-pos-top.is-minimized {
 	.cthulhu-audio-pos-icon,
 	.cthulhu-audio-min-icon {
 		transition: none !important;
+		animation: none !important;
 	}
 }

@@ -32,11 +32,11 @@ function cthulhu_audio_should_boot_frontend() {
 }
 
 /**
- * Enrich sanitized playlist items with pre-built Bandcamp slim & full embed URLs.
+ * Enrich sanitized playlist items with pre-built Bandcamp slim, standard (120px), and full embed URLs.
  *
- * @param array<int, array<string, string>> $items    Sanitized playlist items.
- * @param array<string, mixed>              $settings Plugin settings.
- * @return array<int, array<string, string>>
+ * @param array<int, array<string, mixed>> $items    Sanitized playlist items.
+ * @param array<string, mixed>             $settings Plugin settings.
+ * @return array<int, array<string, mixed>>
  */
 function cthulhu_audio_prepare_client_playlist( $items, $settings ) {
 	$colors   = cthulhu_audio_resolve_embed_colors( $settings );
@@ -47,7 +47,7 @@ function cthulhu_audio_prepare_client_playlist( $items, $settings ) {
 		if ( null === $clean ) {
 			continue;
 		}
-		$clean['slim_embed_url'] = cthulhu_audio_build_embed_url(
+		$clean['slim_embed_url']     = cthulhu_audio_build_embed_url(
 			$clean,
 			array(
 				'layout'  => 'slim',
@@ -55,7 +55,15 @@ function cthulhu_audio_prepare_client_playlist( $items, $settings ) {
 				'linkcol' => $colors['linkcol'],
 			)
 		);
-		$clean['full_embed_url'] = cthulhu_audio_build_embed_url(
+		$clean['standard_embed_url'] = cthulhu_audio_build_embed_url(
+			$clean,
+			array(
+				'layout'  => 'standard',
+				'bgcol'   => $colors['bgcol'],
+				'linkcol' => $colors['linkcol'],
+			)
+		);
+		$clean['full_embed_url']     = cthulhu_audio_build_embed_url(
 			$clean,
 			array(
 				'layout'  => 'artwork-tracklist',
@@ -70,7 +78,7 @@ function cthulhu_audio_prepare_client_playlist( $items, $settings ) {
 }
 
 /**
- * Add body classes for sticky player spacing and dock position.
+ * Add body classes for sticky player spacing, player style, and dock position.
  *
  * @param string[] $classes Existing body classes.
  * @return string[]
@@ -80,6 +88,10 @@ function cthulhu_audio_body_classes( $classes ) {
 	if ( ! empty( $settings['enable_sticky_bar'] ) && ! empty( $settings['playlist'] ) && ! is_admin() ) {
 		$classes[] = 'cthulhu-audio-has-bar';
 		$classes[] = 'top' === $settings['bar_position'] ? 'cthulhu-audio-pos-top' : 'cthulhu-audio-pos-bottom';
+		$classes[] = 'slim' === ( $settings['bar_player_style'] ?? 'standard' ) ? 'cthulhu-audio-style-slim' : 'cthulhu-audio-style-standard';
+		if ( 'minimized' === ( $settings['desktop_initial'] ?? 'minimized' ) && 'minimized' === ( $settings['mobile_initial'] ?? 'minimized' ) ) {
+			$classes[] = 'cthulhu-audio-is-minimized';
+		}
 	}
 	return $classes;
 }
@@ -152,6 +164,7 @@ function cthulhu_audio_enqueue_frontend_assets() {
 			'enableStickyBar' => ! empty( $settings['enable_sticky_bar'] ),
 			'enablePjax'      => $enable_pjax,
 			'barPosition'     => 'top' === $settings['bar_position'] ? 'top' : 'bottom',
+			'barPlayerStyle'  => 'slim' === ( $settings['bar_player_style'] ?? 'standard' ) ? 'slim' : 'standard',
 			'desktopInitial'  => 'minimized' === $settings['desktop_initial'] ? 'minimized' : 'expanded',
 			'mobileInitial'   => 'expanded' === $settings['mobile_initial'] ? 'expanded' : 'minimized',
 			'barLabel'        => (string) $settings['bar_label'],
@@ -194,19 +207,31 @@ function cthulhu_audio_render_persistent_bar() {
 		return;
 	}
 
-	$settings  = cthulhu_audio_get_settings();
-	$playlist  = cthulhu_audio_prepare_client_playlist( $settings['playlist'], $settings );
-	$has_items = ! empty( $playlist );
-	$first     = $has_items ? $playlist[0] : null;
-	$pos_class = 'top' === $settings['bar_position'] ? 'is-pos-top' : 'is-pos-bottom';
-	$bar_label = (string) $settings['bar_label'];
+	$settings    = cthulhu_audio_get_settings();
+	$playlist    = cthulhu_audio_prepare_client_playlist( $settings['playlist'], $settings );
+	$has_items   = ! empty( $playlist );
+	$first       = $has_items ? $playlist[0] : null;
+	$pos_class   = 'top' === $settings['bar_position'] ? 'is-pos-top' : 'is-pos-bottom';
+	$is_standard = 'slim' !== ( $settings['bar_player_style'] ?? 'standard' );
+	$style_class = $is_standard ? 'is-style-standard' : 'is-style-slim';
+	$start_pill  = 'minimized' === ( $settings['desktop_initial'] ?? 'minimized' ) && 'minimized' === ( $settings['mobile_initial'] ?? 'minimized' );
+	$bar_label   = (string) $settings['bar_label'];
+	$hide_nav    = $is_standard && count( $playlist ) <= 1;
+	$first_url   = '';
+	if ( $first ) {
+		$first_url = $is_standard ? ( $first['standard_embed_url'] ?? '' ) : ( $first['slim_embed_url'] ?? '' );
+	}
+	$badge_count = count( $playlist );
+	if ( 1 === $badge_count && $first && ! empty( $first['tracks'] ) && is_array( $first['tracks'] ) ) {
+		$badge_count = count( $first['tracks'] );
+	}
 	?>
 	<div id="cthulhu-pjax-progress" class="cthulhu-pjax-progress" aria-hidden="true"></div>
 	<div id="cthulhu-pjax-announcer" class="screen-reader-text" role="status" aria-live="polite" aria-atomic="true"></div>
 
 	<aside
 		id="cthulhu-audio-bar"
-		class="cthulhu-audio-bar <?php echo esc_attr( $pos_class ); ?><?php echo $has_items ? '' : ' is-empty'; ?>"
+		class="cthulhu-audio-bar <?php echo esc_attr( $pos_class . ' ' . $style_class . ( $start_pill ? ' is-minimized' : '' ) ); ?><?php echo $has_items ? '' : ' is-empty'; ?>"
 		aria-label="<?php echo esc_attr( $bar_label ); ?>"
 		data-cthulhu-audio-bar
 		<?php echo $has_items ? '' : 'hidden'; ?>
@@ -252,6 +277,7 @@ function cthulhu_audio_render_persistent_bar() {
 					aria-label="<?php echo esc_attr__( 'Previous release', 'cthulhu-audio-player' ); ?>"
 					title="<?php echo esc_attr__( 'Previous release', 'cthulhu-audio-player' ); ?>"
 					<?php echo count( $playlist ) <= 1 ? 'disabled' : ''; ?>
+					<?php echo $hide_nav ? 'hidden' : ''; ?>
 				>
 					<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 3h2v10H3V3zm3.5 5L13 3v10L6.5 8z"/></svg>
 				</button>
@@ -273,6 +299,7 @@ function cthulhu_audio_render_persistent_bar() {
 					aria-label="<?php echo esc_attr__( 'Next release', 'cthulhu-audio-player' ); ?>"
 					title="<?php echo esc_attr__( 'Next release', 'cthulhu-audio-player' ); ?>"
 					<?php echo count( $playlist ) <= 1 ? 'disabled' : ''; ?>
+					<?php echo $hide_nav ? 'hidden' : ''; ?>
 				>
 					<svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11 3h2v10h-2V3zM3 3l6.5 5L3 13V3z"/></svg>
 				</button>
@@ -310,11 +337,11 @@ function cthulhu_audio_render_persistent_bar() {
 
 			<div class="cthulhu-audio-stage" data-audio-stage>
 				<div class="cthulhu-audio-iframe-wrap" data-audio-iframe-wrap>
-					<?php if ( $first && ! empty( $first['slim_embed_url'] ) ) : ?>
+					<?php if ( $first && '' !== $first_url ) : ?>
 						<iframe
 							class="cthulhu-audio-iframe"
 							data-audio-iframe
-							src="<?php echo esc_url( $first['slim_embed_url'] ); ?>"
+							src="<?php echo esc_url( $first_url ); ?>"
 							title="<?php echo esc_attr( $first['title'] ); ?>"
 							seamless
 							allow="autoplay; encrypted-media"
@@ -356,7 +383,7 @@ function cthulhu_audio_render_persistent_bar() {
 				>
 					<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
 					<span class="cthulhu-audio-playlist-label"><?php esc_html_e( 'Playlist', 'cthulhu-audio-player' ); ?></span>
-					<span class="cthulhu-audio-count" data-audio-count><?php echo esc_html( (string) count( $playlist ) ); ?></span>
+					<span class="cthulhu-audio-count" data-audio-count><?php echo esc_html( (string) $badge_count ); ?></span>
 				</button>
 
 				<a
@@ -400,7 +427,7 @@ function cthulhu_audio_render_persistent_bar() {
 			class="cthulhu-audio-pill"
 			data-audio-expand
 			aria-label="<?php echo esc_attr__( 'Expand audio player', 'cthulhu-audio-player' ); ?>"
-			hidden
+			<?php echo $start_pill ? '' : 'hidden'; ?>
 		>
 			<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 18V5l12-2v13" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="6" cy="18" r="3" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="16" r="3" stroke="currentColor" stroke-width="2"/></svg>
 			<span class="cthulhu-audio-pill-text" data-audio-pill-text><?php echo esc_html( $first ? $first['title'] : $bar_label ); ?></span>

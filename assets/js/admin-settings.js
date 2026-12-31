@@ -99,7 +99,12 @@
 
 			const badge = document.createElement('span');
 			badge.className = 'cthulhu-audio-badge';
-			badge.textContent = (item.type === 'album' ? i18n.albumBadge || 'Album' : i18n.trackBadge || 'Track') + ' #' + item.id;
+			const trackCount = Array.isArray(item.tracks) ? item.tracks.length : 0;
+			badge.textContent =
+				(item.type === 'album' ? i18n.albumBadge || 'Album' : i18n.trackBadge || 'Track') +
+				' #' +
+				item.id +
+				(trackCount > 0 ? ' · ' + trackCount + ' tracks' : '');
 
 			const actions = document.createElement('div');
 			actions.className = 'cthulhu-audio-item-actions';
@@ -202,6 +207,18 @@
 
 			row.appendChild(header);
 			row.appendChild(fields);
+
+			if (Array.isArray(item.tracks) && item.tracks.length > 0) {
+				const trackSummary = document.createElement('ol');
+				trackSummary.className = 'cthulhu-audio-admin-tracks';
+				item.tracks.forEach(function (t) {
+					const li = document.createElement('li');
+					li.textContent = t.title + (t.duration ? ' (' + t.duration + ')' : '');
+					trackSummary.appendChild(li);
+				});
+				row.appendChild(trackSummary);
+			}
+
 			listEl.appendChild(row);
 		});
 	}
@@ -246,14 +263,12 @@
 			if (!res.ok) {
 				throw new Error(data && data.message ? data.message : 'Failed to resolve Bandcamp URL.');
 			}
-			const resolvedItems = Array.isArray(data && data.items) && data.items.length ? data.items : [data];
-			resolvedItems.forEach(function (entry) {
-				playlist.push(entry);
-			});
+			playlist.push(data);
 			inputEl.value = '';
 			renderPlaylist();
+			const count = Array.isArray(data && data.tracks) ? data.tracks.length : 0;
 			setStatus(
-				(resolvedItems.length > 1 ? resolvedItems.length + ' songs added. ' : '') + (i18n.added || 'Added to playlist.'),
+				(count > 0 ? 'Album resolved with ' + count + ' songs. ' : '') + (i18n.added || 'Added to playlist.'),
 				false
 			);
 		} catch (err) {

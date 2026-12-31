@@ -109,6 +109,16 @@ cthulhu_audio_assert( 2 === count( $tracks ), 'Extracts every individual track f
 cthulhu_audio_assert( 'El Gato Negro' === $tracks[0]['title'] && 'Poe is Dead EP' === $tracks[0]['album'] && 'Los Carniceros del Norte' === $tracks[0]['artist'], 'Populates song title, album name, and artist' );
 cthulhu_audio_assert( '06:12' === $tracks[0]['duration'] && '2196988183' === $tracks[0]['track_id'], 'Formats duration and stores track_id' );
 
+// 4b. Unified album bundle preserves nested tracks[] and leaves track_id empty for Bandcamp auto-play Next/Prev.
+$bundle = cthulhu_audio_extract_album_bundle_from_html( $tralbum_html, 'https://loscarniceros.bandcamp.com/album/poe-is-dead-ep' );
+cthulhu_audio_assert( is_array( $bundle ) && 'album' === $bundle['type'] && '4048883024' === $bundle['id'], 'Builds unified album bundle item' );
+cthulhu_audio_assert( '' === $bundle['track_id'] && 2 === count( $bundle['tracks'] ), 'Album bundle keeps empty track_id and preserves nested tracks array' );
+$std_url = cthulhu_audio_build_embed_url( $bundle, array( 'layout' => 'standard', 'bgcol' => '#151a23', 'linkcol' => '#2dd4bf' ) );
+cthulhu_audio_assert(
+	'https://bandcamp.com/EmbeddedPlayer/album=4048883024/size=large/bgcol=333333/linkcol=2dd4bf/tracklist=false/artwork=small/transparent=true/' === $std_url,
+	'Builds 120px standard full-album embed URL without track= lock'
+);
+
 // 5. Build strict Bandcamp embed URLs (official bgcol 333333/ffffff & clean slim player without artwork=small).
 $slim_url = cthulhu_audio_build_embed_url( $tracks[0], array( 'layout' => 'slim', 'bgcol' => '#151a23', 'linkcol' => '#2dd4bf' ) );
 cthulhu_audio_assert(
