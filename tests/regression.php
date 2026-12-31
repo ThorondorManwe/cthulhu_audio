@@ -49,6 +49,44 @@ if ( ! $is_wp ) {
 	if ( ! function_exists( 'add_action' ) ) {
 		function add_action() {}
 	}
+	if ( ! class_exists( 'WP_Error' ) ) {
+		class WP_Error {
+			public $code;
+			public $message;
+			public $data;
+			public function __construct( $code = '', $message = '', $data = '' ) {
+				$this->code    = $code;
+				$this->message = $message;
+				$this->data    = $data;
+			}
+			public function get_error_code() { return $this->code; }
+			public function get_error_message() { return $this->message; }
+			public function get_error_data() { return $this->data; }
+		}
+	}
+	if ( ! function_exists( 'is_wp_error' ) ) {
+		function is_wp_error( $thing ) { return $thing instanceof WP_Error; }
+	}
+	$GLOBALS['cthulhu_test_cache'] = array();
+	if ( ! function_exists( 'wp_using_ext_object_cache' ) ) {
+		function wp_using_ext_object_cache() { return true; }
+	}
+	if ( ! function_exists( 'wp_cache_add' ) ) {
+		function wp_cache_add( $key, $data, $group = '', $expire = 0 ) {
+			$k = $group . ':' . $key;
+			if ( array_key_exists( $k, $GLOBALS['cthulhu_test_cache'] ) ) { return false; }
+			$GLOBALS['cthulhu_test_cache'][ $k ] = $data;
+			return true;
+		}
+	}
+	if ( ! function_exists( 'wp_cache_incr' ) ) {
+		function wp_cache_incr( $key, $offset = 1, $group = '' ) {
+			$k = $group . ':' . $key;
+			if ( ! array_key_exists( $k, $GLOBALS['cthulhu_test_cache'] ) ) { return false; }
+			$GLOBALS['cthulhu_test_cache'][ $k ] += (int) $offset;
+			return $GLOBALS['cthulhu_test_cache'][ $k ];
+		}
+	}
 	require_once dirname( __DIR__ ) . '/inc/bandcamp.php';
 	require_once dirname( __DIR__ ) . '/inc/settings.php';
 }
@@ -183,5 +221,51 @@ $quoted_json  = json_encode(
 $clean_quoted = cthulhu_audio_sanitize_settings( array( 'playlist_json' => $quoted_json ) );
 cthulhu_audio_assert( 1 === count( $clean_quoted['playlist'] ), 'Preserves already-unslashed JSON with quotes and backslashes' );
 cthulhu_audio_assert( 'Album "Quoted" & \\Backslash' === $clean_quoted['playlist'][0]['title'], 'Retains exact title characters after JSON decode' );
+
+// 8. SECURITY F4: Atomic object-cache rate limiter enforces exact quota without lost increments.
+for ( $i = 1; $i <= 20; $i++ ) {
+	$slot = cthulhu_audio_acquire_resolve_slot( 4242, 20, 60 );
+	cthulhu_audio_assert( true === $slot, "Atomic rate limiter admits request #{$i}" );
+}
+$over = cthulhu_audio_acquire_resolve_slot( 4242, 20, 60 );
+cthulhu_audio_assert( is_wp_error( $over ) && 'cthulhu_audio_rate_limited' === $over->get_error_code(), 'Atomic rate limiter blocks request #21 with 429 error' );
+
+// 9. HARDENING #1: Pre-hop redirect target validation blocks non-Bandcamp & scheme-downgrade redirects.
+cthulhu_audio_assert(
+	'https://loscarniceros.bandcamp.com/album/poe-is-dead-ep' === cthulhu_audio_validate_redirect_target( '/album/poe-is-dead-ep', 'https://loscarniceros.bandcamp.com/album/old' ),
+	'Allows relative redirect on same Bandcamp host'
+);
+cthulhu_audio_assert(
+	'https://otherartist.bandcamp.com/album/foo' === cthulhu_audio_validate_redirect_target( 'https://otherartist.bandcamp.com/album/foo', 'https://loscarniceros.bandcamp.com/album/old' ),
+	'Allows HTTPS redirect to another allowlisted Bandcamp host'
+);
+cthulhu_audio_assert(
+	'' === cthulhu_audio_validate_redirect_target( 'https://evil.example/album/ssrf', 'https://loscarniceros.bandcamp.com/album/old' ),
+	'Rejects redirect to non-Bandcamp host before outbound hop'
+);
+cthulhu_audio_assert(
+	'' === cthulhu_audio_validate_redirect_target( 'http://loscarniceros.bandcamp.com/album/poe-is-dead-ep', 'https://loscarniceros.bandcamp.com/album/old' ),
+	'Rejects HTTP downgrade redirect'
+);
+cthulhu_audio_assert(
+	'' === cthulhu_audio_validate_redirect_target( '//evil.example/album/x', 'https://loscarniceros.bandcamp.com/album/old' ),
+	'Rejects protocol-relative external redirect'
+);
+
+// 10. HARDENING #2: Metadata text lengths are capped at 200 characters.
+$long_str  = str_repeat( 'A', 350 );
+$long_item = cthulhu_audio_sanitize_item(
+	array(
+		'type'   => 'album',
+		'id'     => '4048883024',
+		'title'  => $long_str,
+		'album'  => $long_str,
+		'artist' => $long_str,
+		'tracks' => array(
+			array( 'track_num' => 1, 'track_id' => '111', 'title' => $long_str ),
+		),
+	)
+);
+cthulhu_audio_assert( 200 === strlen( $long_item['title'] ) && 200 === strlen( $long_item['artist'] ) && 200 === strlen( $long_item['tracks'][0]['title'] ), 'Caps title, artist, and track titles to 200 characters' );
 
 echo "PASS: {$checks} PHP assertions passed.\n";

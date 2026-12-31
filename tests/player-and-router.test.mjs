@@ -187,26 +187,43 @@ test('router bailout detects missing main container and Gravity Forms', () => {
 	assert.equal(shouldBailoutDocument(gformDoc, '#main-content'), true);
 });
 
-test('player honors configured minimized pill default on desktop and mobile while keeping iframe mounted', () => {
+test('player honors configured minimized pill default with click-to-load iframe deferral and uninterrupted re-minimize', () => {
 	const items = [
 		{ type: 'album', id: '4048883024', title: 'Poe is Dead EP', artist: 'Los Carniceros del Norte', source_url: 'https://loscarniceros.bandcamp.com/album/poe-is-dead-ep' },
 	];
 
 	const desktop = loadPlayerSandbox(false);
 	const dUi = buildPlayerBarEl();
+	dUi.parts['[data-audio-iframe]'].setAttribute('src', 'about:blank');
 	const dCtrl = desktop.sandbox.cthulhuAudioCreateController(dUi.bar, {
 		playlist: items,
 		desktopInitial: 'minimized',
 		mobileInitial: 'minimized',
 		barPosition: 'bottom',
+		barPlayerStyle: 'standard',
 	});
+	// Hardening #3: Starting minimized defers Bandcamp load (zero Bandcamp requests on initial load).
 	assert.equal(dCtrl.getState().isMinimized, true);
+	assert.equal(dCtrl.getState().hasLoadedIframe, false);
 	assert.equal(desktop.body.classList.contains('cthulhu-audio-is-minimized'), true);
 	assert.equal(dUi.parts['[data-audio-expand]'].hidden, false);
-	assert.match(dUi.parts['[data-audio-iframe]'].getAttribute('src'), /bandcamp\.com\/EmbeddedPlayer/);
+	assert.equal(dUi.parts['[data-audio-iframe]'].getAttribute('src'), 'about:blank');
+
+	// Clicking Expand loads Bandcamp immediately.
+	dUi.parts['[data-audio-expand]'].dispatch('click');
+	assert.equal(dCtrl.getState().isMinimized, false);
+	assert.equal(dCtrl.getState().hasLoadedIframe, true);
+	const loadedSrc = dUi.parts['[data-audio-iframe]'].getAttribute('src');
+	assert.match(loadedSrc, /^https:\/\/bandcamp\.com\/EmbeddedPlayer\/album=4048883024\//);
+
+	// Minimizing back keeps the loaded Bandcamp iframe alive so audio keeps playing.
+	dUi.parts['[data-audio-minimize]'].dispatch('click');
+	assert.equal(dCtrl.getState().isMinimized, true);
+	assert.equal(dUi.parts['[data-audio-iframe]'].getAttribute('src'), loadedSrc);
 
 	const mobile = loadPlayerSandbox(true);
 	const mUi = buildPlayerBarEl();
+	mUi.parts['[data-audio-iframe]'].setAttribute('src', 'about:blank');
 	const mCtrl = mobile.sandbox.cthulhuAudioCreateController(mUi.bar, {
 		playlist: items,
 		desktopInitial: 'minimized',
@@ -214,7 +231,8 @@ test('player honors configured minimized pill default on desktop and mobile whil
 		barPosition: 'bottom',
 	});
 	assert.equal(mCtrl.getState().isMinimized, true);
-	assert.equal(mobile.body.classList.contains('cthulhu-audio-is-minimized'), true);
+	assert.equal(mCtrl.getState().hasLoadedIframe, false);
+	assert.equal(mUi.parts['[data-audio-iframe]'].getAttribute('src'), 'about:blank');
 });
 
 test('player supports next/prev wrap-around, stop/reload, minimize without unloading iframe, and block playItem handoff', () => {
@@ -494,6 +512,70 @@ test('SECURITY MEDIUM-2 & LOW-2: router.js rejects cross-origin redirects, subdi
 		querySelector: (sel) => (sel === '#main-content' || sel.includes('.woocommerce-checkout') ? {} : null),
 	};
 	assert.equal(shouldBailoutDocument(wcDoc, '#main-content'), true);
+});
+
+test('SECURITY F1: router.js detects HTTP and meta Content-Security-Policy and bails out to full navigation', () => {
+	const { hasIncompatiblePolicy } = loadRouterUtils();
+
+	const cspResponse = { headers: { get: (k) => (k.toLowerCase() === 'content-security-policy' ? "default-src 'none'; script-src 'none'" : null) } };
+	const cleanResponse = { headers: { get: () => null } };
+	const cleanDoc = { querySelectorAll: () => [] };
+	const metaCspDoc = {
+		querySelectorAll: (sel) => (sel === 'meta[http-equiv]' ? [createFakeElement('meta', { 'http-equiv': 'Content-Security-Policy', content: "script-src 'none'" })] : []),
+	};
+
+	assert.equal(hasIncompatiblePolicy(cspResponse, cleanDoc), true);
+	assert.equal(hasIncompatiblePolicy(cleanResponse, metaCspDoc), true);
+	assert.equal(hasIncompatiblePolicy(cleanResponse, cleanDoc), false);
+});
+
+test('SECURITY F2: router.js isEligibleUrl rejects redirected final URLs pointing to uploads, encoded uploads, admin, or excluded paths', () => {
+	const { isEligibleUrl } = loadRouterUtils();
+	const loc = new URL('https://cthulhu.local/jump/');
+	const cfg = { homePath: '/', excludePaths: ['/private/'] };
+
+	assert.equal(isEligibleUrl('https://cthulhu.local/wp-content/uploads/document.html', cfg, loc), false);
+	assert.equal(isEligibleUrl('https://cthulhu.local/wp-content/%75ploads/document.html', cfg, loc), false);
+	assert.equal(isEligibleUrl('https://cthulhu.local/wp-admin/index.php', cfg, loc), false);
+	assert.equal(isEligibleUrl('https://cthulhu.local/private/report/', cfg, loc), false);
+	assert.equal(isEligibleUrl('https://cthulhu.local/stories/valid-post/', cfg, loc), true);
+});
+
+test('SECURITY F3: router.js preserves stylesheet SRI, crossorigin, referrerpolicy and bails out on new nonced stylesheets', () => {
+	const { getStylesheetKey, prepareStylesheetClone, hasNewNoncedStylesheet } = loadRouterUtils();
+	const fakeDoc = { createElement: (tag) => createFakeElement(tag) };
+
+	const sriLink = createFakeElement('link', {
+		rel: 'stylesheet',
+		href: 'https://cdn.example/app.css',
+		integrity: 'sha384-abc123',
+		crossorigin: '',
+		referrerpolicy: 'no-referrer',
+		media: 'screen',
+	});
+	const clone = prepareStylesheetClone(sriLink, 'https://cthulhu.local/', fakeDoc);
+	assert.ok(clone);
+	assert.equal(clone.getAttribute('integrity'), 'sha384-abc123');
+	assert.equal(clone.hasAttribute('crossorigin'), true);
+	assert.equal(clone.getAttribute('crossorigin'), '');
+	assert.equal(clone.getAttribute('referrerpolicy'), 'no-referrer');
+	assert.equal(clone.getAttribute('media'), 'screen');
+
+	// Unverified existing link must NOT satisfy an integrity-protected destination link.
+	const unverifiedKey = getStylesheetKey('https://cdn.example/app.css', '', null);
+	const verifiedKey = getStylesheetKey('https://cdn.example/app.css', 'sha384-abc123', '');
+	assert.notEqual(unverifiedKey, verifiedKey);
+
+	// New stylesheet carrying a CSP nonce triggers bailout.
+	const noncedLink = createFakeElement('link', {
+		rel: 'stylesheet',
+		href: 'https://cthulhu.local/wp-content/themes/cthulhu/special.css',
+		nonce: 'dest-nonce-xyz',
+	});
+	const fetchedDoc = {
+		head: { querySelectorAll: () => [noncedLink] },
+	};
+	assert.equal(hasNewNoncedStylesheet(fetchedDoc, new Set(), 'https://cthulhu.local/'), true);
 });
 
 test('Gutenberg block registers cthulhu-audio/bandcamp-player with aligned attributes', () => {

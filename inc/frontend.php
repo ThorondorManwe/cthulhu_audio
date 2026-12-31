@@ -337,7 +337,7 @@ function cthulhu_audio_render_persistent_bar() {
 
 			<div class="cthulhu-audio-stage" data-audio-stage>
 				<div class="cthulhu-audio-iframe-wrap" data-audio-iframe-wrap>
-					<?php if ( $first && '' !== $first_url ) : ?>
+					<?php if ( $first && '' !== $first_url && ! $start_pill ) : ?>
 						<iframe
 							class="cthulhu-audio-iframe"
 							data-audio-iframe
@@ -352,7 +352,8 @@ function cthulhu_audio_render_persistent_bar() {
 							class="cthulhu-audio-iframe"
 							data-audio-iframe
 							src="about:blank"
-							title="<?php echo esc_attr( $bar_label ); ?>"
+							data-audio-deferred="1"
+							title="<?php echo esc_attr( $first ? $first['title'] : $bar_label ); ?>"
 							referrerpolicy="strict-origin-when-cross-origin"
 							seamless
 							allow="autoplay; encrypted-media"

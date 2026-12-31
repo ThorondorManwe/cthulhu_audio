@@ -183,6 +183,8 @@
 		const songSubEl = barEl.querySelector('[data-audio-song-sub]');
 		const iframeWrap = barEl.querySelector('[data-audio-iframe-wrap]');
 		const iframeEl = barEl.querySelector('[data-audio-iframe]');
+		const initialIframeSrc = iframeEl ? (iframeEl.getAttribute('src') || '') : '';
+		let hasLoadedIframe = !isMinimized && isSafeBandcampEmbedUrl(initialIframeSrc);
 		const stoppedBar = barEl.querySelector('[data-audio-stopped-bar]');
 		const stoppedMeta = barEl.querySelector('[data-audio-stopped-meta]');
 		const drawerEl = barEl.querySelector('[data-audio-drawer]');
@@ -428,11 +430,20 @@
 					if (iframeEl.getAttribute('src') !== 'about:blank') {
 						iframeEl.setAttribute('src', 'about:blank');
 					}
+				} else if (!hasLoadedIframe && isMinimized) {
+					// Privacy (Hardening #3): Click-to-load — defer Bandcamp request until visitor expands the pill.
+					if (iframeEl.getAttribute('src') !== 'about:blank') {
+						iframeEl.setAttribute('src', 'about:blank');
+					}
 				} else if (reloadIframe) {
 					const baseUrl = isStandard ? item.standard_embed_url : item.slim_embed_url;
 					const targetUrl = isFullView ? item.full_embed_url : baseUrl;
-					if (isSafeBandcampEmbedUrl(targetUrl) && iframeEl.getAttribute('src') !== targetUrl) {
-						iframeEl.setAttribute('src', targetUrl);
+					if (isSafeBandcampEmbedUrl(targetUrl)) {
+						hasLoadedIframe = true;
+						if (iframeEl.getAttribute('src') !== targetUrl) {
+							iframeEl.setAttribute('src', targetUrl);
+						}
+						iframeEl.removeAttribute('data-audio-deferred');
 					}
 					iframeEl.setAttribute('title', labelText);
 				}
@@ -447,6 +458,7 @@
 			currentIndex = ((nextIdx % playlist.length) + playlist.length) % playlist.length;
 			writeSession(SESSION_INDEX_KEY, String(currentIndex));
 			isStopped = false;
+			hasLoadedIframe = true;
 			updateTrackUi(true);
 			const item = getCurrentItem();
 			if (announceChange && item) {
@@ -465,6 +477,7 @@
 		function reload() {
 			if (!playlist.length) return;
 			isStopped = false;
+			hasLoadedIframe = true;
 			updateTrackUi(true);
 			const item = getCurrentItem();
 			if (item) {
@@ -475,6 +488,11 @@
 		function setMinimized(minimized) {
 			isMinimized = Boolean(minimized);
 			writeSession(SESSION_MINIMIZED_KEY, isMinimized ? '1' : '0');
+			if (!isMinimized && !isStopped && !hasLoadedIframe && playlist.length > 0) {
+				hasLoadedIframe = true;
+				updateTrackUi(true);
+				return;
+			}
 			syncMinimizedUi();
 		}
 
@@ -521,6 +539,7 @@
 
 			writeSession(SESSION_INDEX_KEY, String(currentIndex));
 			isStopped = false;
+			hasLoadedIframe = true;
 			setMinimized(false);
 			updateTrackUi(true);
 			announce((i18n.sentToStickyBar || 'Loaded in sticky player bar:') + ' ' + item.title);
@@ -586,8 +605,12 @@
 			}
 		});
 
-		// Initial sync (reload iframe only if restored session index differs from server-rendered first track).
-		updateTrackUi(currentIndex !== 0);
+		// Initial sync: load iframe immediately only when starting expanded (or when a non-zero session track was restored while expanded).
+		const shouldLoadNow = !isMinimized && (!hasLoadedIframe || currentIndex !== 0);
+		if (shouldLoadNow) {
+			hasLoadedIframe = true;
+		}
+		updateTrackUi(shouldLoadNow);
 
 		return {
 			getState: function () {
@@ -596,6 +619,7 @@
 					currentIndex: currentIndex,
 					isStopped: isStopped,
 					isMinimized: isMinimized,
+					hasLoadedIframe: hasLoadedIframe,
 					isFullView: isFullView,
 					isDrawerOpen: isDrawerOpen,
 					position: position,

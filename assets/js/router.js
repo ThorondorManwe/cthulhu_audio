@@ -21,6 +21,96 @@
 		return trimmed.startsWith('/') ? trimmed : '/' + trimmed;
 	}
 
+	function decodePathSafely(pathname) {
+		const raw = String(pathname || '');
+		let decoded = raw;
+		try {
+			decoded = decodeURIComponent(raw);
+		} catch (err) {
+			decoded = raw;
+		}
+		return decoded.replace(/\/{2,}/g, '/');
+	}
+
+	function pathMatchesPrefix(pathname, prefix) {
+		if (!prefix) return false;
+		const p = pathname.toLowerCase();
+		const pref = prefix.toLowerCase();
+		const cleanPref = pref.endsWith('/') ? pref.slice(0, -1) : pref;
+		return p === cleanPref || p === pref || p.startsWith(cleanPref + '/');
+	}
+
+	/**
+	 * Shared URL eligibility predicate applied to BOTH clicked links and final redirected response URLs (F2).
+	 */
+	function isEligibleUrl(rawUrl, config, currentLoc) {
+		if (typeof rawUrl !== 'string' || !rawUrl.trim() || !currentLoc) return false;
+		let url;
+		try {
+			url = new URL(rawUrl, currentLoc.href);
+		} catch (err) {
+			return false;
+		}
+
+		if (url.origin !== currentLoc.origin) {
+			return false;
+		}
+		if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+			return false;
+		}
+
+		const rawPath = url.pathname || '/';
+		const decodedPath = decodePathSafely(rawPath);
+		const candidatePaths = decodedPath !== rawPath ? [rawPath, decodedPath] : [rawPath];
+
+		for (let pIdx = 0; pIdx < candidatePaths.length; pIdx++) {
+			const candidate = candidatePaths[pIdx];
+			if (NON_HTML_EXT.test(candidate)) {
+				return false;
+			}
+			if (candidate.toLowerCase().endsWith('/feed/') || candidate.toLowerCase() === '/feed') {
+				return false;
+			}
+		}
+
+		if (
+			url.searchParams.has('preview') ||
+			url.searchParams.has('customize_changeset_uuid') ||
+			url.searchParams.has('_wpnonce') ||
+			url.searchParams.get('action') === 'logout'
+		) {
+			return false;
+		}
+
+		const homePrefix = normalizeHomePrefix(config && config.homePath);
+		for (let i = 0; i < ALWAYS_BYPASS_PATHS.length; i++) {
+			const basePath = ALWAYS_BYPASS_PATHS[i];
+			const prefixedPath = homePrefix ? homePrefix + basePath : '';
+			for (let pIdx = 0; pIdx < candidatePaths.length; pIdx++) {
+				const candidate = candidatePaths[pIdx];
+				if (
+					pathMatchesPrefix(candidate, basePath) ||
+					(prefixedPath && pathMatchesPrefix(candidate, prefixedPath))
+				) {
+					return false;
+				}
+			}
+		}
+
+		const excludes = Array.isArray(config && config.excludePaths) ? config.excludePaths : [];
+		for (let j = 0; j < excludes.length; j++) {
+			const prefix = String(excludes[j] || '').trim();
+			if (!prefix) continue;
+			for (let pIdx = 0; pIdx < candidatePaths.length; pIdx++) {
+				if (pathMatchesPrefix(candidatePaths[pIdx], prefix)) {
+					return false;
+				}
+			}
+		}
+
+		return true;
+	}
+
 	/**
 	 * Pure helper determining whether a clicked anchor is eligible for PJAX navigation.
 	 */
@@ -48,52 +138,33 @@
 			return false;
 		}
 
-		if (url.origin !== currentLoc.origin) {
-			return false;
-		}
-		if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-			return false;
-		}
 		if (url.pathname === currentLoc.pathname && url.search === currentLoc.search && url.hash) {
 			return false;
 		}
-		if (NON_HTML_EXT.test(url.pathname)) {
-			return false;
-		}
-		if (url.pathname.endsWith('/feed/') || url.pathname === '/feed') {
-			return false;
-		}
-		if (
-			url.searchParams.has('preview') ||
-			url.searchParams.has('customize_changeset_uuid') ||
-			url.searchParams.has('_wpnonce') ||
-			url.searchParams.get('action') === 'logout'
-		) {
-			return false;
-		}
 
-		const homePrefix = normalizeHomePrefix(config && config.homePath);
-		for (let i = 0; i < ALWAYS_BYPASS_PATHS.length; i++) {
-			const basePath = ALWAYS_BYPASS_PATHS[i];
-			const prefixedPath = homePrefix ? homePrefix + basePath : '';
-			if (
-				url.pathname === basePath ||
-				url.pathname.startsWith(basePath + '/') ||
-				(prefixedPath && (url.pathname === prefixedPath || url.pathname.startsWith(prefixedPath + '/')))
-			) {
-				return false;
+		return isEligibleUrl(url.href, config, currentLoc);
+	}
+
+	/**
+	 * Security (F1): Detect destination HTTP or <meta> Content-Security-Policy that PJAX cannot safely install.
+	 */
+	function hasIncompatiblePolicy(response, fetchedDoc) {
+		if (response && response.headers && typeof response.headers.get === 'function') {
+			const cspHeader = String(response.headers.get('content-security-policy') || '').trim();
+			if (cspHeader) {
+				return true;
 			}
 		}
-
-		const excludes = Array.isArray(config && config.excludePaths) ? config.excludePaths : [];
-		for (let j = 0; j < excludes.length; j++) {
-			const prefix = String(excludes[j] || '').trim();
-			if (prefix && (url.pathname === prefix || url.pathname.startsWith(prefix))) {
-				return false;
+		if (fetchedDoc && typeof fetchedDoc.querySelectorAll === 'function') {
+			const metas = fetchedDoc.querySelectorAll('meta[http-equiv]');
+			for (let i = 0; i < metas.length; i++) {
+				const equiv = String(metas[i].getAttribute('http-equiv') || '').trim().toLowerCase();
+				if (equiv === 'content-security-policy') {
+					return true;
+				}
 			}
 		}
-
-		return true;
+		return false;
 	}
 
 	/**
@@ -113,30 +184,108 @@
 		return false;
 	}
 
-	function syncStylesheets(fetchedDoc) {
-		const loadedHrefs = new Set();
-		document.head.querySelectorAll('link[rel="stylesheet"][href]').forEach(function (link) {
-			loadedHrefs.add(link.href);
+	function getStylesheetKey(href, integrity, crossOriginAttr) {
+		const integ = typeof integrity === 'string' ? integrity.trim() : '';
+		const cors = crossOriginAttr === null || crossOriginAttr === undefined ? 'none' : 'cors:' + String(crossOriginAttr);
+		return String(href || '') + '|' + integ + '|' + cors;
+	}
+
+	function collectLoadedStylesheetKeys(doc) {
+		const keys = new Set();
+		if (!doc || !doc.head) return keys;
+		doc.head.querySelectorAll('link[rel="stylesheet"][href]').forEach(function (link) {
+			const href = link.href || link.getAttribute('href') || '';
+			if (!href) return;
+			const integrity = link.getAttribute('integrity') || '';
+			const cors = link.hasAttribute('crossorigin') ? String(link.getAttribute('crossorigin') || '') : null;
+			keys.add(getStylesheetKey(href, integrity, cors));
 		});
+		return keys;
+	}
+
+	/**
+	 * Security (F3): Detect newly introduced stylesheets with CSP nonces that won't match the current document.
+	 */
+	function hasNewNoncedStylesheet(fetchedDoc, loadedKeys, baseHref) {
+		if (!fetchedDoc || !fetchedDoc.head) return false;
+		const links = fetchedDoc.head.querySelectorAll('link[rel="stylesheet"][href]');
+		for (let i = 0; i < links.length; i++) {
+			const link = links[i];
+			const rawHref = link.getAttribute('href') || link.href;
+			if (!rawHref) continue;
+			let resolvedHref = '';
+			try {
+				const parsed = new URL(rawHref, baseHref);
+				if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+				resolvedHref = parsed.href;
+			} catch (err) {
+				continue;
+			}
+			const integrity = link.getAttribute('integrity') || '';
+			const cors = link.hasAttribute('crossorigin') ? String(link.getAttribute('crossorigin') || '') : null;
+			if (loadedKeys.has(getStylesheetKey(resolvedHref, integrity, cors))) {
+				continue;
+			}
+			const nonce = String(link.getAttribute('nonce') || link.nonce || '').trim();
+			if (nonce) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Security (F3): Clone a destination stylesheet link while preserving integrity, crossorigin, and referrerpolicy.
+	 */
+	function prepareStylesheetClone(sourceLink, baseHref, ownerDoc) {
+		if (!sourceLink) return null;
+		const rawHref = sourceLink.getAttribute('href') || sourceLink.href;
+		if (!rawHref) return null;
+		let resolvedHref = '';
+		try {
+			const parsed = new URL(rawHref, baseHref);
+			if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+			resolvedHref = parsed.href;
+		} catch (err) {
+			return null;
+		}
+
+		const doc = ownerDoc || document;
+		const clone = doc.createElement('link');
+		clone.rel = 'stylesheet';
+		clone.href = resolvedHref;
+		if (sourceLink.id) clone.id = sourceLink.id;
+		const media = sourceLink.getAttribute('media');
+		if (media) clone.setAttribute('media', media);
+
+		const integrity = sourceLink.getAttribute('integrity');
+		if (integrity) clone.setAttribute('integrity', integrity);
+		if (sourceLink.hasAttribute('crossorigin')) {
+			clone.setAttribute('crossorigin', sourceLink.getAttribute('crossorigin') || '');
+		}
+		const referrerPolicy = sourceLink.getAttribute('referrerpolicy');
+		if (referrerPolicy) clone.setAttribute('referrerpolicy', referrerPolicy);
+
+		return clone;
+	}
+
+	function syncStylesheets(fetchedDoc, baseHref) {
+		const resolvedBase = baseHref || window.location.href;
+		const loadedKeys = collectLoadedStylesheetKeys(document);
+
+		if (hasNewNoncedStylesheet(fetchedDoc, loadedKeys, resolvedBase)) {
+			return Promise.resolve({ bailout: true });
+		}
 
 		const pending = [];
 		fetchedDoc.head.querySelectorAll('link[rel="stylesheet"][href]').forEach(function (link) {
-			const rawHref = link.getAttribute('href') || link.href;
-			if (!rawHref) return;
-			let resolvedHref = '';
-			try {
-				const parsed = new URL(rawHref, window.location.href);
-				if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
-				resolvedHref = parsed.href;
-			} catch (err) {
-				return;
-			}
-			if (loadedHrefs.has(resolvedHref)) return;
-			const clone = document.createElement('link');
-			clone.rel = 'stylesheet';
-			clone.href = resolvedHref;
-			if (link.id) clone.id = link.id;
-			if (link.media) clone.media = link.media;
+			const clone = prepareStylesheetClone(link, resolvedBase, document);
+			if (!clone) return;
+			const integrity = clone.getAttribute('integrity') || '';
+			const cors = clone.hasAttribute('crossorigin') ? String(clone.getAttribute('crossorigin') || '') : null;
+			const key = getStylesheetKey(clone.href, integrity, cors);
+			if (loadedKeys.has(key)) return;
+			loadedKeys.add(key);
 
 			const wait = new Promise(function (resolve) {
 				const timer = window.setTimeout(resolve, 2500);
@@ -147,7 +296,9 @@
 			document.head.appendChild(clone);
 		});
 
-		return Promise.all(pending);
+		return Promise.all(pending).then(function () {
+			return { bailout: false };
+		});
 	}
 
 	function syncInlineBlockStyles(fetchedDoc) {
@@ -346,7 +497,13 @@
 				}
 
 				const finalResponseUrl = response.url || targetUrl;
-				if (!isSameOriginUrl(finalResponseUrl, window.location.origin)) {
+				if (!isEligibleUrl(finalResponseUrl, cfg, window.location)) {
+					setProgress('idle');
+					window.location.assign(finalResponseUrl);
+					return;
+				}
+
+				if (hasIncompatiblePolicy(response, null)) {
 					setProgress('idle');
 					window.location.assign(finalResponseUrl);
 					return;
@@ -354,7 +511,7 @@
 
 				const contentType = (response.headers.get('content-type') || '').toLowerCase();
 				if (contentType.indexOf('text/html') === -1) {
-					window.location.assign(targetUrl);
+					window.location.assign(finalResponseUrl);
 					return;
 				}
 
@@ -371,7 +528,7 @@
 			const parser = new DOMParser();
 			const fetchedDoc = parser.parseFromString(html, 'text/html');
 
-			if (shouldBailoutDocument(fetchedDoc, contentSelector)) {
+			if (hasIncompatiblePolicy(response, fetchedDoc) || shouldBailoutDocument(fetchedDoc, contentSelector)) {
 				setProgress('idle');
 				window.location.assign(response.url || targetUrl);
 				return;
@@ -386,9 +543,14 @@
 
 			const finalUrl = response.url || targetUrl;
 
-			// Wait for any newly needed stylesheets before swapping DOM to avoid FOUC.
-			await syncStylesheets(fetchedDoc);
+			// Wait for any newly needed stylesheets before swapping DOM to avoid FOUC (preserving SRI; bailing out on nonced styles).
+			const styleResult = await syncStylesheets(fetchedDoc, finalUrl);
 			if (activeController.signal.aborted) {
+				return;
+			}
+			if (styleResult && styleResult.bailout) {
+				setProgress('idle');
+				window.location.assign(finalUrl);
 				return;
 			}
 
@@ -478,9 +640,14 @@
 	}
 
 	window.cthulhuAudioRouterUtils = {
+		isEligibleUrl: isEligibleUrl,
 		isEligibleLink: isEligibleLink,
 		shouldBailoutDocument: shouldBailoutDocument,
 		isSameOriginUrl: isSameOriginUrl,
+		hasIncompatiblePolicy: hasIncompatiblePolicy,
+		getStylesheetKey: getStylesheetKey,
+		prepareStylesheetClone: prepareStylesheetClone,
+		hasNewNoncedStylesheet: hasNewNoncedStylesheet,
 	};
 
 	if (typeof document !== 'undefined') {

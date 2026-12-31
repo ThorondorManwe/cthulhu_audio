@@ -29,7 +29,8 @@
     },
     "items": {
       "type": "array",
-      "default": []
+      "default": [],
+      "maxItems": 50
     }
   },
   "supports": {

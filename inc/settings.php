@@ -283,26 +283,88 @@ function cthulhu_audio_register_rest_routes() {
 add_action( 'rest_api_init', 'cthulhu_audio_register_rest_routes' );
 
 /**
- * REST callback: parse pasted Bandcamp embed HTML or fetch & resolve a Bandcamp URL.
+ * Atomically check and increment a per-user fixed-window rate-limit counter for Bandcamp lookups (F4).
+ * Uses atomic wp_cache_add/wp_cache_incr on external object caches, or a MySQL advisory lock
+ * (GET_LOCK / RELEASE_LOCK) on database-backed WordPress installs.
  *
- * @param WP_REST_Request $request REST request.
- * @return WP_REST_Response|WP_Error
+ * @param int $user_id WordPress user ID.
+ * @param int $limit   Maximum requests allowed per window.
+ * @param int $window  Window size in seconds.
+ * @return true|WP_Error True if admitted, WP_Error(429) if rate-limited or lock contention occurs.
  */
-function cthulhu_audio_rest_resolve_bandcamp( WP_REST_Request $request ) {
-	$user_id = get_current_user_id();
-	if ( $user_id > 0 ) {
-		$rate_key = 'cthulhu_audio_rl_' . $user_id;
-		$count    = (int) get_transient( $rate_key );
-		if ( $count >= 20 ) {
+function cthulhu_audio_acquire_resolve_slot( $user_id, $limit = 20, $window = 60 ) {
+	$user_id = (int) $user_id;
+	if ( $user_id <= 0 ) {
+		return true;
+	}
+
+	$limit  = max( 1, (int) $limit );
+	$window = max( 1, (int) $window );
+	$bucket = (int) floor( time() / $window );
+
+	if ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() && function_exists( 'wp_cache_add' ) && function_exists( 'wp_cache_incr' ) ) {
+		$cache_key = 'rl_' . $user_id . '_' . $bucket;
+		wp_cache_add( $cache_key, 0, 'cthulhu_audio', $window + 5 );
+		$new_count = wp_cache_incr( $cache_key, 1, 'cthulhu_audio' );
+		if ( false === $new_count || (int) $new_count > $limit ) {
 			return new WP_Error(
 				'cthulhu_audio_rate_limited',
 				__( 'Too many Bandcamp lookup requests. Please wait a minute and try again.', 'cthulhu-audio-player' ),
 				array( 'status' => 429 )
 			);
 		}
-		set_transient( $rate_key, $count + 1, MINUTE_IN_SECONDS );
+		return true;
 	}
 
+	global $wpdb;
+	$rate_key = 'cthulhu_audio_rl_' . $user_id . '_' . $bucket;
+	if ( isset( $wpdb ) && is_object( $wpdb ) && method_exists( $wpdb, 'get_var' ) && method_exists( $wpdb, 'prepare' ) ) {
+		$lock_name = 'cthulhu_audio_rl_' . $user_id;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+		$locked = (int) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock_name, 2 ) );
+		if ( 1 !== $locked ) {
+			return new WP_Error(
+				'cthulhu_audio_rate_limited',
+				__( 'Too many concurrent Bandcamp lookup requests. Please try again in a moment.', 'cthulhu-audio-player' ),
+				array( 'status' => 429 )
+			);
+		}
+		try {
+			$count = (int) get_transient( $rate_key );
+			if ( $count >= $limit ) {
+				return new WP_Error(
+					'cthulhu_audio_rate_limited',
+					__( 'Too many Bandcamp lookup requests. Please wait a minute and try again.', 'cthulhu-audio-player' ),
+					array( 'status' => 429 )
+				);
+			}
+			set_transient( $rate_key, $count + 1, $window + 5 );
+			return true;
+		} finally {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name ) );
+		}
+	}
+
+	$count = (int) get_transient( $rate_key );
+	if ( $count >= $limit ) {
+		return new WP_Error(
+			'cthulhu_audio_rate_limited',
+			__( 'Too many Bandcamp lookup requests. Please wait a minute and try again.', 'cthulhu-audio-player' ),
+			array( 'status' => 429 )
+		);
+	}
+	set_transient( $rate_key, $count + 1, $window + 5 );
+	return true;
+}
+
+/**
+ * REST callback: parse pasted Bandcamp embed HTML or fetch & resolve a Bandcamp URL.
+ *
+ * @param WP_REST_Request $request REST request.
+ * @return WP_REST_Response|WP_Error
+ */
+function cthulhu_audio_rest_resolve_bandcamp( WP_REST_Request $request ) {
 	$raw = trim( (string) $request->get_param( 'input' ) );
 	if ( '' === $raw ) {
 		return new WP_Error(
@@ -310,6 +372,19 @@ function cthulhu_audio_rest_resolve_bandcamp( WP_REST_Request $request ) {
 			__( 'Please enter a Bandcamp URL or embed code.', 'cthulhu-audio-player' ),
 			array( 'status' => 400 )
 		);
+	}
+
+	if ( strlen( $raw ) > 4096 ) {
+		return new WP_Error(
+			'cthulhu_audio_input_too_long',
+			__( 'Input is too long. Please paste a Bandcamp URL or embed snippet under 4096 characters.', 'cthulhu-audio-player' ),
+			array( 'status' => 400 )
+		);
+	}
+
+	$slot = cthulhu_audio_acquire_resolve_slot( get_current_user_id(), 20, MINUTE_IN_SECONDS );
+	if ( is_wp_error( $slot ) ) {
+		return $slot;
 	}
 
 	// First try parsing as embed HTML or direct EmbeddedPlayer URL (no external HTTP needed).

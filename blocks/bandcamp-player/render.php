@@ -20,6 +20,9 @@ foreach ( $raw_items as $raw_item ) {
 	if ( null !== $clean ) {
 		$items[] = $clean;
 	}
+	if ( count( $items ) >= 50 ) {
+		break;
+	}
 }
 
 if ( empty( $items ) ) {
