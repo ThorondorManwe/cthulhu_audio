@@ -24,6 +24,21 @@
 	const Button = components.Button;
 	const Notice = components.Notice;
 
+	function toSafeBandcampUrl(raw) {
+		if (typeof raw !== 'string') return '';
+		try {
+			const parsed = new URL(raw.trim());
+			if (parsed.protocol !== 'https:') return '';
+			const host = parsed.hostname.toLowerCase();
+			if (host === 'bandcamp.com' || host.endsWith('.bandcamp.com')) {
+				return parsed.href;
+			}
+			return '';
+		} catch (err) {
+			return '';
+		}
+	}
+
 	function parseEmbedSnippet(raw) {
 		const text = (raw || '').trim();
 		const srcMatch =
@@ -54,7 +69,7 @@
 		let sourceUrl = '';
 		const linkMatch = text.match(/<a[^>]+href=["'](https:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
 		if (linkMatch) {
-			sourceUrl = linkMatch[1];
+			sourceUrl = toSafeBandcampUrl(linkMatch[1]);
 			const plain = linkMatch[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 			const split = plain.match(/^(.+?)(?:,\s+|\s+)by\s+(.+)$/i);
 			if (split) {

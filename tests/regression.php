@@ -153,4 +153,35 @@ cthulhu_audio_assert( 1 === count( $clean['playlist'] ), 'Drops invalid playlist
 cthulhu_audio_assert( "/contact/\n/shop/" === $clean['pjax_exclude_paths'], 'Normalizes excluded URL paths' );
 cthulhu_audio_assert( $clean === cthulhu_audio_sanitize_settings( $clean ), 'Settings sanitizer is idempotent' );
 
+// 6. SECURITY MEDIUM-1: Bandcamp host allowlist blocks non-Bandcamp domains, non-443 ports, credentials, and spoofed og:url.
+cthulhu_audio_assert( 'https://loscarniceros.bandcamp.com/album/poe-is-dead-ep' === cthulhu_audio_sanitize_source_url( 'https://loscarniceros.bandcamp.com/album/poe-is-dead-ep' ), 'Allows valid artist.bandcamp.com HTTPS URL' );
+cthulhu_audio_assert( 'https://bandcamp.com/album/test' === cthulhu_audio_sanitize_source_url( 'https://bandcamp.com/album/test' ), 'Allows apex bandcamp.com HTTPS URL' );
+cthulhu_audio_assert( '' === cthulhu_audio_sanitize_source_url( 'https://phishing.example/album/fake' ), 'Rejects arbitrary external host' );
+cthulhu_audio_assert( '' === cthulhu_audio_sanitize_source_url( 'https://evilbandcamp.com/album/fake' ), 'Rejects suffix-spoofed domain' );
+cthulhu_audio_assert( '' === cthulhu_audio_sanitize_source_url( 'https://loscarniceros.bandcamp.com:8080/album/poe-is-dead-ep' ), 'Rejects non-443 port' );
+cthulhu_audio_assert( '' === cthulhu_audio_sanitize_source_url( 'https://user:pass@loscarniceros.bandcamp.com/album/poe-is-dead-ep' ), 'Rejects URL with embedded credentials' );
+
+$spoofed_og_html = '<html><head>'
+	. '<meta name="bc-page-properties" content="{&quot;item_type&quot;:&quot;a&quot;,&quot;item_id&quot;:4048883024}">'
+	. '<meta property="og:title" content="Poe is Dead EP, by Los Carniceros del Norte">'
+	. '<meta property="og:url" content="https://phishing.example/login">'
+	. '</head><body></body></html>';
+$spoofed_meta    = cthulhu_audio_extract_metadata_from_html( $spoofed_og_html, 'https://loscarniceros.bandcamp.com/album/poe-is-dead-ep' );
+cthulhu_audio_assert( 'https://loscarniceros.bandcamp.com/album/poe-is-dead-ep' === $spoofed_meta['source_url'], 'Ignores non-Bandcamp og:url phishing override' );
+
+// 7. SECURITY/INTEGRITY LOW-1: playlist_json with escaped quotes & backslashes survives sanitization intact.
+$quoted_json  = json_encode(
+	array(
+		array(
+			'type'   => 'album',
+			'id'     => '4048883024',
+			'title'  => 'Album "Quoted" & \\Backslash',
+			'artist' => 'Los Carniceros del Norte',
+		),
+	)
+);
+$clean_quoted = cthulhu_audio_sanitize_settings( array( 'playlist_json' => $quoted_json ) );
+cthulhu_audio_assert( 1 === count( $clean_quoted['playlist'] ), 'Preserves already-unslashed JSON with quotes and backslashes' );
+cthulhu_audio_assert( 'Album "Quoted" & \\Backslash' === $clean_quoted['playlist'][0]['title'], 'Retains exact title characters after JSON decode' );
+
 echo "PASS: {$checks} PHP assertions passed.\n";

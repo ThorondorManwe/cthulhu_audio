@@ -343,6 +343,7 @@ function cthulhu_audio_render_persistent_bar() {
 							data-audio-iframe
 							src="<?php echo esc_url( $first_url ); ?>"
 							title="<?php echo esc_attr( $first['title'] ); ?>"
+							referrerpolicy="strict-origin-when-cross-origin"
 							seamless
 							allow="autoplay; encrypted-media"
 						></iframe>
@@ -352,6 +353,7 @@ function cthulhu_audio_render_persistent_bar() {
 							data-audio-iframe
 							src="about:blank"
 							title="<?php echo esc_attr( $bar_label ); ?>"
+							referrerpolicy="strict-origin-when-cross-origin"
 							seamless
 							allow="autoplay; encrypted-media"
 						></iframe>

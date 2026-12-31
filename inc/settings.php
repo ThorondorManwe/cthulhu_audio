@@ -128,7 +128,11 @@ function cthulhu_audio_sanitize_settings( $input ) {
 
 	$raw_playlist = array();
 	if ( isset( $input['playlist_json'] ) && is_string( $input['playlist_json'] ) ) {
-		$decoded = json_decode( wp_unslash( $input['playlist_json'] ), true );
+		// WordPress options.php already runs wp_unslash(); decode directly first to avoid corrupting escaped quotes/backslashes.
+		$decoded = json_decode( $input['playlist_json'], true );
+		if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded ) ) {
+			$decoded = json_decode( wp_unslash( $input['playlist_json'] ), true );
+		}
 		if ( is_array( $decoded ) ) {
 			$raw_playlist = $decoded;
 		}
@@ -218,14 +222,21 @@ function cthulhu_audio_enqueue_admin_assets( $hook_suffix ) {
 		true
 	);
 
-	$settings = cthulhu_audio_get_settings();
+	$settings       = cthulhu_audio_get_settings();
+	$clean_playlist = array();
+	foreach ( $settings['playlist'] as $item ) {
+		$sanitized = cthulhu_audio_sanitize_item( $item );
+		if ( null !== $sanitized ) {
+			$clean_playlist[] = $sanitized;
+		}
+	}
 	wp_localize_script(
 		'cthulhu-audio-admin',
 		'cthulhuAudioAdmin',
 		array(
 			'restUrl'  => esc_url_raw( rest_url( 'cthulhu-audio/v1/resolve-bandcamp' ) ),
 			'nonce'    => wp_create_nonce( 'wp_rest' ),
-			'playlist' => $settings['playlist'],
+			'playlist' => $clean_playlist,
 			'i18n'     => array(
 				'fetching'      => __( 'Resolving Bandcamp release…', 'cthulhu-audio-player' ),
 				'added'         => __( 'Added to playlist. Remember to click Save Changes.', 'cthulhu-audio-player' ),
@@ -278,6 +289,20 @@ add_action( 'rest_api_init', 'cthulhu_audio_register_rest_routes' );
  * @return WP_REST_Response|WP_Error
  */
 function cthulhu_audio_rest_resolve_bandcamp( WP_REST_Request $request ) {
+	$user_id = get_current_user_id();
+	if ( $user_id > 0 ) {
+		$rate_key = 'cthulhu_audio_rl_' . $user_id;
+		$count    = (int) get_transient( $rate_key );
+		if ( $count >= 20 ) {
+			return new WP_Error(
+				'cthulhu_audio_rate_limited',
+				__( 'Too many Bandcamp lookup requests. Please wait a minute and try again.', 'cthulhu-audio-player' ),
+				array( 'status' => 429 )
+			);
+		}
+		set_transient( $rate_key, $count + 1, MINUTE_IN_SECONDS );
+	}
+
 	$raw = trim( (string) $request->get_param( 'input' ) );
 	if ( '' === $raw ) {
 		return new WP_Error(
@@ -450,7 +475,7 @@ function cthulhu_audio_render_settings_page() {
 						<td>
 							<textarea id="cthulhu-audio-exclude-paths" name="cthulhu_audio_player_settings[pjax_exclude_paths]" rows="3" class="large-text code" placeholder="/contact/&#10;/shop/"><?php echo esc_textarea( (string) $settings['pjax_exclude_paths'] ); ?></textarea>
 							<p class="description">
-								<?php esc_html_e( 'Optional. One URL path prefix per line that should always trigger a normal full page load instead of client-side navigation.', 'cthulhu-audio-player' ); ?>
+								<?php esc_html_e( 'Optional. One URL path prefix per line that should always trigger a normal full page load instead of client-side navigation. Note: these path prefixes are exposed in frontend JavaScript configuration, so do not list private or secret URLs here.', 'cthulhu-audio-player' ); ?>
 							</p>
 						</td>
 					</tr>

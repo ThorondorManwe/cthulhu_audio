@@ -198,6 +198,7 @@ if ( ! is_admin() ) {
 					src="<?php echo esc_url( $embed_url ); ?>"
 					title="<?php echo esc_attr( $label ); ?>"
 					loading="lazy"
+					referrerpolicy="strict-origin-when-cross-origin"
 					seamless
 					allow="autoplay; encrypted-media"
 				></iframe>

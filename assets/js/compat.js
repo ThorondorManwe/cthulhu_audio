@@ -16,14 +16,46 @@
 		}
 	}
 
+	const WEBGL_BOOT_PATH_RE = /\/wp-content\/plugins\/cthulhu-webgl-fx\/build\/boot\.js$/i;
+
+	function toSafeHttpUrl(raw) {
+		if (typeof raw !== 'string') return '';
+		const trimmed = raw.trim();
+		if (!trimmed) return '';
+		try {
+			const base = (typeof window !== 'undefined' && window.location && window.location.origin)
+				? window.location.origin
+				: 'https://example.invalid';
+			const parsed = new URL(trimmed, base);
+			return (parsed.protocol === 'http:' || parsed.protocol === 'https:') ? parsed.href : '';
+		} catch (err) {
+			return '';
+		}
+	}
+
+	function isTrustedWebglBootUrl(src, expectedOrigin) {
+		if (typeof src !== 'string' || !src.trim()) return false;
+		const origin = expectedOrigin || (typeof window !== 'undefined' && window.location ? window.location.origin : '');
+		if (!origin) return false;
+		try {
+			const parsed = new URL(src, origin);
+			if (parsed.origin !== origin) return false;
+			if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+			return WEBGL_BOOT_PATH_RE.test(parsed.pathname);
+		} catch (err) {
+			return false;
+		}
+	}
+
 	function findWebglBootUrl(doc) {
 		const scope = doc || document;
 		const scripts = scope.querySelectorAll('script[type="module"][src]');
+		const origin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
 		for (let i = 0; i < scripts.length; i++) {
 			const src = scripts[i].getAttribute('src') || '';
-			if (src.indexOf('cthulhu-webgl-fx') !== -1 && src.indexOf('boot.js') !== -1) {
-				cachedWebglBootUrl = src;
-				return src;
+			if (isTrustedWebglBootUrl(src, origin)) {
+				cachedWebglBootUrl = new URL(src, origin).href;
+				return cachedWebglBootUrl;
 			}
 		}
 		return cachedWebglBootUrl;
@@ -70,18 +102,19 @@
 			return;
 		}
 		const bootUrl = findWebglBootUrl(fetchedDoc) || findWebglBootUrl(document);
-		if (!bootUrl) {
+		const origin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
+		if (!bootUrl || !isTrustedWebglBootUrl(bootUrl, origin)) {
 			return;
 		}
 
 		pjaxSeq += 1;
-		const sep = bootUrl.indexOf('?') === -1 ? '?' : '&';
-		const bustUrl = bootUrl + sep + '_cthulhu_pjax=' + pjaxSeq;
+		const parsed = new URL(bootUrl, origin);
+		parsed.searchParams.set('_cthulhu_pjax', String(pjaxSeq));
+		const bustUrl = parsed.href;
 
-		// Dynamic ES module import re-evaluates tiny boot.js while reusing cached Three.js chunks.
+		// Native dynamic ES module import re-evaluates tiny boot.js while reusing cached Three.js chunks (CSP-safe, no eval/Function).
 		try {
-			const dynamicImport = new Function('u', 'return import(u);');
-			dynamicImport(bustUrl).catch(function () {
+			import(bustUrl).catch(function () {
 				// Gracefully remain in CSS atmospheric fallback if WebGL boot fails.
 			});
 		} catch (err) {
@@ -335,10 +368,12 @@
 				clearTimer();
 				const item = items[index];
 				if (!item) return;
-				if (catLink && item.catUrl) catLink.setAttribute('href', item.catUrl);
+				const safeCatUrl = toSafeHttpUrl(item.catUrl);
+				const safeStoryUrl = toSafeHttpUrl(item.url);
+				if (catLink && safeCatUrl) catLink.setAttribute('href', safeCatUrl);
 				if (catLabel && item.category) catLabel.textContent = item.category;
-				if (storyLink && item.url) {
-					storyLink.setAttribute('href', item.url);
+				if (storyLink && safeStoryUrl) {
+					storyLink.setAttribute('href', safeStoryUrl);
 					storyLink.setAttribute('aria-label', item.title || '');
 				}
 				if (storyText) storyText.textContent = item.title || '';
@@ -365,6 +400,11 @@
 			cleanups.push(clearTimer);
 		});
 	}
+
+	window.cthulhuAudioCompatUtils = {
+		toSafeHttpUrl: toSafeHttpUrl,
+		isTrustedWebglBootUrl: isTrustedWebglBootUrl,
+	};
 
 	window.cthulhuAudioCompat = {
 		beforeSwap: function () {

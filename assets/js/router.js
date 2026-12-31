@@ -4,6 +4,23 @@
 	const NON_HTML_EXT = /\.(?:pdf|zip|gz|tar|rar|7z|mp3|wav|ogg|flac|mp4|webm|mov|jpg|jpeg|png|gif|webp|avif|svg|ico|xml|json|csv|txt|doc|docx|xls|xlsx|ppt|pptx)$/i;
 	const ALWAYS_BYPASS_PATHS = ['/wp-admin', '/wp-login.php', '/wp-json', '/xmlrpc.php', '/wp-content/uploads'];
 
+	function isSameOriginUrl(rawUrl, expectedOrigin) {
+		if (typeof rawUrl !== 'string' || !rawUrl.trim()) return false;
+		try {
+			const parsed = new URL(rawUrl, expectedOrigin);
+			return parsed.origin === expectedOrigin && (parsed.protocol === 'http:' || parsed.protocol === 'https:');
+		} catch (err) {
+			return false;
+		}
+	}
+
+	function normalizeHomePrefix(homePath) {
+		if (typeof homePath !== 'string') return '';
+		const trimmed = homePath.trim().replace(/\/+$/, '');
+		if (!trimmed || trimmed === '/') return '';
+		return trimmed.startsWith('/') ? trimmed : '/' + trimmed;
+	}
+
 	/**
 	 * Pure helper determining whether a clicked anchor is eligible for PJAX navigation.
 	 */
@@ -46,12 +63,24 @@
 		if (url.pathname.endsWith('/feed/') || url.pathname === '/feed') {
 			return false;
 		}
-		if (url.searchParams.has('preview') || url.searchParams.has('customize_changeset_uuid')) {
+		if (
+			url.searchParams.has('preview') ||
+			url.searchParams.has('customize_changeset_uuid') ||
+			url.searchParams.has('_wpnonce') ||
+			url.searchParams.get('action') === 'logout'
+		) {
 			return false;
 		}
 
+		const homePrefix = normalizeHomePrefix(config && config.homePath);
 		for (let i = 0; i < ALWAYS_BYPASS_PATHS.length; i++) {
-			if (url.pathname === ALWAYS_BYPASS_PATHS[i] || url.pathname.startsWith(ALWAYS_BYPASS_PATHS[i] + '/')) {
+			const basePath = ALWAYS_BYPASS_PATHS[i];
+			const prefixedPath = homePrefix ? homePrefix + basePath : '';
+			if (
+				url.pathname === basePath ||
+				url.pathname.startsWith(basePath + '/') ||
+				(prefixedPath && (url.pathname === prefixedPath || url.pathname.startsWith(prefixedPath + '/')))
+			) {
 				return false;
 			}
 		}
@@ -74,7 +103,11 @@
 		if (!fetchedDoc || !fetchedDoc.body) return true;
 		if (fetchedDoc.body.hasAttribute('data-cthulhu-no-pjax')) return true;
 		if (!fetchedDoc.querySelector(contentSelector || '#main-content')) return true;
-		if (fetchedDoc.querySelector('.gform_wrapper, form[id^="gform_"], script[src*="gravityforms"]')) {
+		if (
+			fetchedDoc.querySelector(
+				'.gform_wrapper, form[id^="gform_"], script[src*="gravityforms"], .wpcf7, .wpforms-container, .woocommerce-checkout, .woocommerce-cart'
+			)
+		) {
 			return true;
 		}
 		return false;
@@ -88,11 +121,20 @@
 
 		const pending = [];
 		fetchedDoc.head.querySelectorAll('link[rel="stylesheet"][href]').forEach(function (link) {
-			const href = link.href;
-			if (!href || loadedHrefs.has(href)) return;
+			const rawHref = link.getAttribute('href') || link.href;
+			if (!rawHref) return;
+			let resolvedHref = '';
+			try {
+				const parsed = new URL(rawHref, window.location.href);
+				if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+				resolvedHref = parsed.href;
+			} catch (err) {
+				return;
+			}
+			if (loadedHrefs.has(resolvedHref)) return;
 			const clone = document.createElement('link');
 			clone.rel = 'stylesheet';
-			clone.href = href;
+			clone.href = resolvedHref;
 			if (link.id) clone.id = link.id;
 			if (link.media) clone.media = link.media;
 
@@ -303,6 +345,13 @@
 					return;
 				}
 
+				const finalResponseUrl = response.url || targetUrl;
+				if (!isSameOriginUrl(finalResponseUrl, window.location.origin)) {
+					setProgress('idle');
+					window.location.assign(finalResponseUrl);
+					return;
+				}
+
 				const contentType = (response.headers.get('content-type') || '').toLowerCase();
 				if (contentType.indexOf('text/html') === -1) {
 					window.location.assign(targetUrl);
@@ -431,6 +480,7 @@
 	window.cthulhuAudioRouterUtils = {
 		isEligibleLink: isEligibleLink,
 		shouldBailoutDocument: shouldBailoutDocument,
+		isSameOriginUrl: isSameOriginUrl,
 	};
 
 	if (typeof document !== 'undefined') {

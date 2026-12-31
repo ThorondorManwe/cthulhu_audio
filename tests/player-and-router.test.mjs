@@ -91,6 +91,7 @@ function loadPlayerSandbox(isMobile = false) {
 		console,
 		setTimeout: (fn) => { fn(); return 0; },
 		clearTimeout: () => {},
+		URL,
 		sessionStorage: {
 			getItem: (k) => (storage.has(k) ? storage.get(k) : null),
 			setItem: (k, v) => storage.set(k, String(v)),
@@ -368,6 +369,131 @@ test('standard 120px album mode hides outer prev/next for a single album, uses f
 	ctrl.playItem({ type: 'album', id: '999999', title: 'Second Album', artist: 'Band Two' });
 	assert.equal(parts['[data-audio-prev]'].hidden, false);
 	assert.equal(parts['[data-audio-next]'].hidden, false);
+});
+
+test('SECURITY HIGH-1: player.js ignores attacker-supplied embed URLs and blocks non-block triggers', () => {
+	const { sandbox } = loadPlayerSandbox(false);
+	const { bar, parts } = buildPlayerBarEl();
+	const ctrl = sandbox.cthulhuAudioCreateController(bar, {
+		playlist: [{ type: 'album', id: '4048883024', title: 'Poe is Dead EP' }],
+		barPlayerStyle: 'standard',
+		colors: { bgcol: '333333', linkcol: '2dd4bf' },
+	});
+
+	// Even if a malicious payload specifies javascript: or evil.example embed URLs, player.js reconstructs the safe Bandcamp URL.
+	ctrl.playItem({
+		type: 'album',
+		id: '12345',
+		title: 'Injected',
+		source_url: 'javascript:alert(1)',
+		standard_embed_url: 'javascript:alert(document.domain)',
+		slim_embed_url: 'https://evil.example/phish',
+		full_embed_url: 'data:text/html,<script>alert(1)</script>',
+	});
+
+	assert.equal(
+		parts['[data-audio-iframe]'].getAttribute('src'),
+		'https://bandcamp.com/EmbeddedPlayer/album=12345/size=large/bgcol=333333/linkcol=2dd4bf/tracklist=false/artwork=small/transparent=true/'
+	);
+	assert.equal(parts['[data-audio-ext-link]'].hidden, true);
+});
+
+test('SECURITY HIGH-2 & MEDIUM-2: compat.js blocks javascript: ticker hrefs and untrusted dynamic import URLs', () => {
+	const compatSrc = readFileSync(new URL('../assets/js/compat.js', import.meta.url), 'utf8');
+	assert.equal(/new\s+Function\s*\(/.test(compatSrc), false, 'compat.js must not use new Function()');
+
+	const storyLink = createFakeElement('a', { href: 'https://cthulhu.local/safe/' });
+	const catLink = createFakeElement('a', { href: 'https://cthulhu.local/cat/' });
+	const ticker = createFakeElement('div', {
+		'data-cthulhu-ticker': JSON.stringify([
+			{ url: 'javascript:alert(1)', catUrl: 'data:text/html,evil', title: 'Evil', category: 'Cat' },
+		]),
+	});
+	ticker._selectors = {
+		'[data-ticker-story]': storyLink,
+		'[data-ticker-cat]': catLink,
+	};
+
+	const mainEl = createFakeElement('main');
+	mainEl._allSelectors = {
+		'[data-cthulhu-tabs]': [],
+		'[data-cthulhu-ticker]': [ticker],
+		'.cthe-native .cthe-newsletter-preview .wp-block-button__link': [],
+		'.cthe-native .cthe-tabs:not(.is-enhanced)': [],
+		'.cthe-native .cthe-ticker:not(.is-enhanced)': [],
+	};
+
+	const sandbox = {
+		window: {},
+		document: {
+			body: createFakeElement('body'),
+			getElementById: () => null,
+			querySelectorAll: () => [],
+		},
+		location: { origin: 'https://cthulhu.local', href: 'https://cthulhu.local/' },
+		URL,
+		console,
+		matchMedia: () => ({ matches: false }),
+		setTimeout: () => 0,
+		clearTimeout: () => {},
+	};
+	sandbox.window = sandbox;
+	vm.createContext(sandbox);
+	vm.runInContext(compatSrc, sandbox);
+
+	const { toSafeHttpUrl, isTrustedWebglBootUrl } = sandbox.cthulhuAudioCompatUtils;
+	assert.equal(toSafeHttpUrl('javascript:alert(1)'), '');
+	assert.equal(toSafeHttpUrl('data:text/html,<h1>x</h1>'), '');
+	assert.equal(toSafeHttpUrl('https://cthulhu.local/story/'), 'https://cthulhu.local/story/');
+
+	// Ensure ticker did not overwrite safe hrefs with javascript:/data: URIs.
+	sandbox.cthulhuAudioCompat.afterSwap(mainEl, null);
+	assert.equal(storyLink.getAttribute('href'), 'https://cthulhu.local/safe/');
+	assert.equal(catLink.getAttribute('href'), 'https://cthulhu.local/cat/');
+
+	// Ensure only same-origin cthulhu-webgl-fx/build/boot.js is trusted.
+	assert.equal(
+		isTrustedWebglBootUrl('https://cthulhu.local/wp-content/plugins/cthulhu-webgl-fx/build/boot.js?ver=1', 'https://cthulhu.local'),
+		true
+	);
+	assert.equal(
+		isTrustedWebglBootUrl('https://evil.example/wp-content/plugins/cthulhu-webgl-fx/build/boot.js', 'https://cthulhu.local'),
+		false
+	);
+	assert.equal(
+		isTrustedWebglBootUrl('data:text/javascript,//cthulhu-webgl-fx/boot.js', 'https://cthulhu.local'),
+		false
+	);
+	assert.equal(
+		isTrustedWebglBootUrl('https://cthulhu.local/wp-content/uploads/cthulhu-webgl-fx-boot.js', 'https://cthulhu.local'),
+		false
+	);
+});
+
+test('SECURITY MEDIUM-2 & LOW-2: router.js rejects cross-origin redirects, subdirectory admin paths, logout/nonce links, and stateful forms', () => {
+	const { isEligibleLink, shouldBailoutDocument, isSameOriginUrl } = loadRouterUtils();
+
+	assert.equal(isSameOriginUrl('https://cthulhu.local/post/', 'https://cthulhu.local'), true);
+	assert.equal(isSameOriginUrl('https://evil.example/phish/', 'https://cthulhu.local'), false);
+
+	const loc = new URL('https://example.com/blog/');
+	const cfg = { homePath: '/blog/', excludePaths: [] };
+	const mk = (href) => {
+		const a = createFakeElement('a', { href });
+		a.href = new URL(href, loc.href).href;
+		return a;
+	};
+
+	assert.equal(isEligibleLink(mk('/blog/wp-admin/options-general.php'), cfg, loc), false);
+	assert.equal(isEligibleLink(mk('/blog/wp-login.php?action=logout&_wpnonce=abc'), cfg, loc), false);
+	assert.equal(isEligibleLink(mk('/blog/account/?_wpnonce=12345'), cfg, loc), false);
+	assert.equal(isEligibleLink(mk('/blog/stories/my-post/'), cfg, loc), true);
+
+	const wcDoc = {
+		body: { hasAttribute: () => false },
+		querySelector: (sel) => (sel === '#main-content' || sel.includes('.woocommerce-checkout') ? {} : null),
+	};
+	assert.equal(shouldBailoutDocument(wcDoc, '#main-content'), true);
 });
 
 test('Gutenberg block registers cthulhu-audio/bandcamp-player with aligned attributes', () => {

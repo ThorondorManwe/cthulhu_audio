@@ -158,7 +158,42 @@ function cthulhu_audio_format_duration( $raw ) {
 }
 
 /**
- * Validate a Bandcamp source URL (must be https:// and point to a non-local host).
+ * Determine whether a hostname is an allowed Bandcamp host (bandcamp.com or *.bandcamp.com,
+ * plus any custom domains explicitly opted in via the cthulhu_audio_allowed_bandcamp_hosts filter).
+ *
+ * @param string $host Candidate hostname.
+ * @return bool
+ */
+function cthulhu_audio_is_allowed_bandcamp_host( $host ) {
+	$normalized = strtolower( rtrim( trim( (string) $host ), '.' ) );
+	if ( '' === $normalized || strlen( $normalized ) > 253 ) {
+		return false;
+	}
+
+	if ( 'bandcamp.com' === $normalized ) {
+		return true;
+	}
+
+	if ( preg_match( '/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+bandcamp\.com$/', $normalized ) ) {
+		return true;
+	}
+
+	$extra_hosts = function_exists( 'apply_filters' )
+		? (array) apply_filters( 'cthulhu_audio_allowed_bandcamp_hosts', array(), $normalized )
+		: array();
+
+	foreach ( $extra_hosts as $allowed ) {
+		$clean_allowed = strtolower( rtrim( trim( (string) $allowed ), '.' ) );
+		if ( '' !== $clean_allowed && $clean_allowed === $normalized ) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Validate a Bandcamp source URL (must be https:// on port 443 with no credentials and an allowlisted Bandcamp host).
  *
  * @param string $url Raw URL.
  * @return string Sanitized URL or empty string if invalid.
@@ -174,6 +209,15 @@ function cthulhu_audio_sanitize_source_url( $url ) {
 	}
 	$parts = wp_parse_url( $clean );
 	if ( empty( $parts['scheme'] ) || 'https' !== strtolower( $parts['scheme'] ) || empty( $parts['host'] ) ) {
+		return '';
+	}
+	if ( isset( $parts['user'] ) || isset( $parts['pass'] ) ) {
+		return '';
+	}
+	if ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) {
+		return '';
+	}
+	if ( ! cthulhu_audio_is_allowed_bandcamp_host( $parts['host'] ) ) {
 		return '';
 	}
 	return $clean;
@@ -685,7 +729,7 @@ function cthulhu_audio_resolve_bandcamp_url( $url ) {
 	if ( '' === $clean_url ) {
 		return new WP_Error(
 			'cthulhu_audio_invalid_url',
-			__( 'Please enter a valid https:// Bandcamp album or track URL.', 'cthulhu-audio-player' ),
+			__( 'Please enter a valid https://bandcamp.com or https://<artist>.bandcamp.com album or track URL.', 'cthulhu-audio-player' ),
 			array( 'status' => 400 )
 		);
 	}
@@ -711,10 +755,11 @@ function cthulhu_audio_resolve_bandcamp_url( $url ) {
 	$response = wp_safe_remote_get(
 		$clean_url,
 		array(
-			'timeout'     => 10,
-			'redirection' => 3,
-			'user-agent'  => 'WordPress/' . get_bloginfo( 'version' ) . '; CthulhuAudioPlayer/' . CTHULHU_AUDIO_VERSION,
-			'headers'     => array(
+			'timeout'             => 10,
+			'redirection'         => 1,
+			'limit_response_size' => 1048576,
+			'user-agent'          => 'WordPress/' . get_bloginfo( 'version' ) . '; CthulhuAudioPlayer/' . CTHULHU_AUDIO_VERSION,
+			'headers'             => array(
 				'Accept' => 'text/html,application/xhtml+xml',
 			),
 		)
@@ -723,11 +768,7 @@ function cthulhu_audio_resolve_bandcamp_url( $url ) {
 	if ( is_wp_error( $response ) ) {
 		return new WP_Error(
 			'cthulhu_audio_fetch_failed',
-			sprintf(
-				/* translators: %s: error message */
-				__( 'Could not reach Bandcamp (%s). You can still paste the Bandcamp Embed iframe code directly.', 'cthulhu-audio-player' ),
-				$response->get_error_message()
-			),
+			__( 'Could not reach Bandcamp right now. Check the URL or paste the Bandcamp Embed iframe code directly.', 'cthulhu-audio-player' ),
 			array( 'status' => 502 )
 		);
 	}
@@ -736,12 +777,31 @@ function cthulhu_audio_resolve_bandcamp_url( $url ) {
 	if ( $code < 200 || $code >= 300 ) {
 		return new WP_Error(
 			'cthulhu_audio_http_error',
-			sprintf(
-				/* translators: %d: HTTP status code */
-				__( 'Bandcamp returned HTTP %d. Check the URL or paste the Bandcamp Embed iframe code directly.', 'cthulhu-audio-player' ),
-				$code
-			),
+			__( 'Bandcamp did not return a valid release page. Check the URL or paste the Bandcamp Embed iframe code directly.', 'cthulhu-audio-player' ),
 			array( 'status' => 502 )
+		);
+	}
+
+	// Re-verify any redirected final URL remains on an allowlisted Bandcamp host.
+	if ( isset( $response['http_response'] ) && is_object( $response['http_response'] ) && method_exists( $response['http_response'], 'get_response_object' ) ) {
+		$raw_resp = $response['http_response']->get_response_object();
+		if ( is_object( $raw_resp ) && ! empty( $raw_resp->url ) && is_string( $raw_resp->url ) ) {
+			if ( '' === cthulhu_audio_sanitize_source_url( $raw_resp->url ) ) {
+				return new WP_Error(
+					'cthulhu_audio_disallowed_redirect',
+					__( 'Bandcamp URL redirected to a disallowed host.', 'cthulhu-audio-player' ),
+					array( 'status' => 400 )
+				);
+			}
+		}
+	}
+
+	$content_type = strtolower( (string) wp_remote_retrieve_header( $response, 'content-type' ) );
+	if ( '' !== $content_type && false === strpos( $content_type, 'text/html' ) && false === strpos( $content_type, 'application/xhtml+xml' ) ) {
+		return new WP_Error(
+			'cthulhu_audio_invalid_content_type',
+			__( 'Bandcamp did not return an HTML release page.', 'cthulhu-audio-player' ),
+			array( 'status' => 422 )
 		);
 	}
 

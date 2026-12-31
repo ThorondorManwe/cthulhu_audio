@@ -27,6 +27,21 @@
 		hiddenInput.value = JSON.stringify(playlist);
 	}
 
+	function toSafeBandcampUrl(raw) {
+		if (typeof raw !== 'string') return '';
+		try {
+			const parsed = new URL(raw.trim());
+			if (parsed.protocol !== 'https:') return '';
+			const host = parsed.hostname.toLowerCase();
+			if (host === 'bandcamp.com' || host.endsWith('.bandcamp.com')) {
+				return parsed.href;
+			}
+			return '';
+		} catch (err) {
+			return '';
+		}
+	}
+
 	function parseEmbedClientSide(raw) {
 		const text = (raw || '').trim();
 		const srcMatch =
@@ -57,7 +72,7 @@
 		let sourceUrl = '';
 		const linkMatch = text.match(/<a[^>]+href=["'](https:\/\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
 		if (linkMatch) {
-			sourceUrl = linkMatch[1];
+			sourceUrl = toSafeBandcampUrl(linkMatch[1]);
 			const plain = linkMatch[2].replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 			const split = plain.match(/^(.+?)(?:,\s+|\s+)by\s+(.+)$/i);
 			if (split) {
@@ -151,9 +166,10 @@
 			actions.appendChild(removeBtn);
 
 			header.appendChild(badge);
-			if (item.source_url) {
+			const safeExtUrl = toSafeBandcampUrl(item.source_url);
+			if (safeExtUrl) {
 				const ext = document.createElement('a');
-				ext.href = item.source_url;
+				ext.href = safeExtUrl;
 				ext.target = '_blank';
 				ext.rel = 'noopener noreferrer';
 				ext.className = 'cthulhu-audio-ext-link';

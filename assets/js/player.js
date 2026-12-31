@@ -5,6 +5,24 @@
 	const SESSION_INDEX_KEY = 'cthulhu_audio_index';
 	const LOCAL_POSITION_KEY = 'cthulhu_audio_position';
 
+	const BANDCAMP_EMBED_RE = /^https:\/\/bandcamp\.com\/EmbeddedPlayer\/[A-Za-z0-9_=\/-]+$/;
+
+	function isSafeBandcampEmbedUrl(url) {
+		return typeof url === 'string' && BANDCAMP_EMBED_RE.test(url);
+	}
+
+	function toSafeHttpsUrl(raw) {
+		if (typeof raw !== 'string') return '';
+		const trimmed = raw.trim();
+		if (!trimmed || !trimmed.startsWith('https://')) return '';
+		try {
+			const parsed = new URL(trimmed);
+			return parsed.protocol === 'https:' && parsed.hostname ? parsed.href : '';
+		} catch (err) {
+			return '';
+		}
+	}
+
 	/**
 	 * Build a Bandcamp EmbeddedPlayer URL safely on the client (used for dynamic block handoffs).
 	 *
@@ -78,23 +96,16 @@
 			album: String(raw.album || ''),
 			artist: String(raw.artist || ''),
 			duration: String(raw.duration || ''),
-			source_url: typeof raw.source_url === 'string' && raw.source_url.startsWith('https://')
-				? raw.source_url
-				: (typeof raw.sourceUrl === 'string' && raw.sourceUrl.startsWith('https://') ? raw.sourceUrl : ''),
+			source_url: toSafeHttpsUrl(raw.source_url) || toSafeHttpsUrl(raw.sourceUrl),
 			tracks: tracks,
-			slim_embed_url: raw.slim_embed_url || '',
-			standard_embed_url: raw.standard_embed_url || '',
-			full_embed_url: raw.full_embed_url || '',
+			// Security (HIGH-1): Never trust pre-built embed URLs from DOM payloads; always reconstruct locally.
+			slim_embed_url: '',
+			standard_embed_url: '',
+			full_embed_url: '',
 		};
-		if (!item.slim_embed_url) {
-			item.slim_embed_url = buildBandcampUrl(item, colors, 'slim');
-		}
-		if (!item.standard_embed_url) {
-			item.standard_embed_url = buildBandcampUrl(item, colors, 'standard');
-		}
-		if (!item.full_embed_url) {
-			item.full_embed_url = buildBandcampUrl(item, colors, 'artwork-tracklist');
-		}
+		item.slim_embed_url = buildBandcampUrl(item, colors, 'slim');
+		item.standard_embed_url = buildBandcampUrl(item, colors, 'standard');
+		item.full_embed_url = buildBandcampUrl(item, colors, 'artwork-tracklist');
 		return item;
 	}
 
@@ -420,7 +431,7 @@
 				} else if (reloadIframe) {
 					const baseUrl = isStandard ? item.standard_embed_url : item.slim_embed_url;
 					const targetUrl = isFullView ? item.full_embed_url : baseUrl;
-					if (targetUrl && iframeEl.getAttribute('src') !== targetUrl) {
+					if (isSafeBandcampEmbedUrl(targetUrl) && iframeEl.getAttribute('src') !== targetUrl) {
 						iframeEl.setAttribute('src', targetUrl);
 					}
 					iframeEl.setAttribute('title', labelText);
@@ -610,7 +621,7 @@
 	 */
 	function bindBlockTriggers(rootEl) {
 		const scope = rootEl || document;
-		scope.querySelectorAll('[data-cthulhu-audio-play-item]').forEach(function (btn) {
+		scope.querySelectorAll('button.cthulhu-audio-send-sticky-btn[data-cthulhu-audio-play-item]').forEach(function (btn) {
 			if (btn.hasAttribute('data-audio-bound')) return;
 			btn.setAttribute('data-audio-bound', '1');
 			btn.addEventListener('click', function () {
